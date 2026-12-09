@@ -134,11 +134,6 @@ func TestHeartsAskAboutShownSongs(t *testing.T) {
 		defer mu.Unlock()
 		return slices.Clone(asked)
 	}
-	askedCount := func() int {
-		mu.Lock()
-		defer mu.Unlock()
-		return len(asked)
-	}
 	a.playlists["p1"] = &music.Playlist{ID: "p1", Name: "歌单", Tracks: tracks, TrackCount: len(tracks)}
 	a.route.Set(route{page: pagePlaylist, id: "p1"})
 	tt := ui.NewTester(a.view, 1200, 800)
@@ -163,12 +158,14 @@ func TestHeartsAskAboutShownSongs(t *testing.T) {
 	// build the rows, and each batch's answer lands before the next.
 	tt.Scroll(ui.Point{X: 800, Y: 400}, 0, 1500)
 	tt.Advance(time.Second)
-	n := askedCount()
+	// Each frame's asks are pending until their answer is run: wait on
+	// it, since the ask itself runs on another goroutine and may not have
+	// reached the library yet. Counting the library's calls raced with
+	// it, and failed on macOS's slower runners.
 	for range 4 {
 		tt.Frame()
-		for askedCount() > n {
+		for len(a.asking) > 0 {
 			r.run()
-			n++
 		}
 	}
 	got := askedNow()
