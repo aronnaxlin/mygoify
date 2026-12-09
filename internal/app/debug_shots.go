@@ -22,7 +22,7 @@ func init() {
 		// On the fake library onboarding opens as the app starts, over every
 		// view: put it off.
 		a.settings.OnboardingDismissed = true
-		a.ob.open = false
+		a.ob.open.Set(false)
 		go func() {
 			shot := func(name string, w *mygo.Window) {
 				if w == nil {
@@ -72,7 +72,7 @@ func init() {
 
 			step(0, func() {
 				pl := a.playlists[playlist]
-				a.volume = 0
+				a.volume.Set(0)
 				a.pl.SetVolume(0)
 				a.pl.PlayQueue(pl.URI(), pl.Tracks, firstPlayable(pl.Tracks))
 			})
@@ -101,7 +101,7 @@ func init() {
 			shot("6-artist", a.win)
 
 			step(0, func() { a.search("夜") })
-			waitFor(func() bool { d := a.searches[a.route]; return d != nil && d.page.loaded })
+			waitFor(func() bool { d := a.searches[a.route.Peek()]; return d != nil && d.page.loaded })
 			time.Sleep(time.Second)
 			shot("7-search", a.win)
 
@@ -109,7 +109,7 @@ func init() {
 				name string
 				pane int
 			}{{"8-lyrics", paneLyrics}, {"9-stage", paneStage}, {"10-queue", paneQueue}, {"11-wall", paneWall}} {
-				step(0, func() { a.nowPlaying, a.npPane = true, p.pane })
+				step(0, func() { a.nowPlaying.Set(true); a.npPane.Set(p.pane) })
 				time.Sleep(3 * time.Second)
 				shot(p.name, a.win)
 			}

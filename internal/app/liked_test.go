@@ -79,7 +79,7 @@ func TestLikedSongsPageAsTheyScroll(t *testing.T) {
 		<-release
 		return all[50:], false, nil
 	}
-	a.route = route{page: pagePlaylist, id: "liked"}
+	a.route.Set(route{page: pagePlaylist, id: "liked"})
 	a.loadPlaylist("liked", false)
 	r.run()
 	tt := ui.NewTester(a.view, 1200, 800)
@@ -89,7 +89,7 @@ func TestLikedSongsPageAsTheyScroll(t *testing.T) {
 	}
 	r.noPage()
 
-	tt.Scroll(800, 400, 0, 100000)
+	tt.Scroll(ui.Point{X: 800, Y: 400}, 0, 100000)
 	tt.Advance(time.Second)
 	tt.Frame()
 	tt.Frame()
@@ -140,7 +140,7 @@ func TestHeartsAskAboutShownSongs(t *testing.T) {
 		return len(asked)
 	}
 	a.playlists["p1"] = &music.Playlist{ID: "p1", Name: "歌单", Tracks: tracks, TrackCount: len(tracks)}
-	a.route = route{page: pagePlaylist, id: "p1"}
+	a.route.Set(route{page: pagePlaylist, id: "p1"})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	r.run()
@@ -161,7 +161,7 @@ func TestHeartsAskAboutShownSongs(t *testing.T) {
 	}
 	// Scrolled, the songs that come are asked about, each once: frames
 	// build the rows, and each batch's answer lands before the next.
-	tt.Scroll(800, 400, 0, 1500)
+	tt.Scroll(ui.Point{X: 800, Y: 400}, 0, 1500)
 	tt.Advance(time.Second)
 	n := askedCount()
 	for range 4 {
@@ -208,7 +208,7 @@ func TestLikeWhileLikesAreAsked(t *testing.T) {
 	}
 	tr := music.Track{ID: "x", Name: "歌"}
 	a.playlists["p1"] = &music.Playlist{ID: "p1", Name: "歌单", Tracks: []music.Track{tr}, TrackCount: 1}
-	a.route = route{page: pagePlaylist, id: "p1"}
+	a.route.Set(route{page: pagePlaylist, id: "p1"})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	a.setLiked(tr.ID, true)
@@ -253,9 +253,10 @@ func TestLikedSongsPlayAsTheCollection(t *testing.T) {
 		ID: "liked", Name: "喜欢的歌曲", Liked: true, Owner: music.User{ID: "me", Name: "小明"},
 		Tracks: tracks, TrackCount: 2000, More: true,
 	}
-	a.route = route{page: pagePlaylist, id: "liked"}
+	a.route.Set(route{page: pagePlaylist, id: "liked"})
 	played := make(chan playback.Request, 2)
 	a.pl = playback.New(func(func()) {}, &playBackend{Fake: playback.NewFake(), played: played})
+	a.pl.Changed = a.syncPlayer
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	if err := tt.Click(tracks[2].Name); err != nil {

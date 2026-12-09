@@ -27,8 +27,8 @@ func TestAccountMenu(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !a.accountOpen || !tt.HasText("退出登录") {
-		t.Fatalf("menu not open: %v", a.accountOpen)
+	if !a.accountOpen.Peek() || !tt.HasText("退出登录") {
+		t.Fatalf("menu not open: %v", a.accountOpen.Peek())
 	}
 	if !tt.Focused("设置…") {
 		t.Fatal("the first item has no focus")
@@ -40,7 +40,7 @@ func TestAccountMenu(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.accountOpen {
+	if a.accountOpen.Peek() {
 		t.Fatal("Escape left the menu open")
 	}
 
@@ -48,7 +48,7 @@ func TestAccountMenu(t *testing.T) {
 	tt.Frame()
 	tt.Click("小明")
 	tt.Frame()
-	if a.accountOpen {
+	if a.accountOpen.Peek() {
 		t.Fatal("a second click left the menu open")
 	}
 }

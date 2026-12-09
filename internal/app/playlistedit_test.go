@@ -28,7 +28,7 @@ func editTestApp() *app {
 		{ID: "1", Name: "一张相片", Artists: []music.Artist{{Name: "林宥嘉"}}, Duration: 200000},
 		{ID: "2", Name: "宝船", Artists: []music.Artist{{Name: "DOUDOU"}}, Duration: 200000},
 	}}
-	a.route = route{page: pagePlaylist, id: "10"}
+	a.route.Set(route{page: pagePlaylist, id: "10"})
 	return a
 }
 
@@ -95,7 +95,7 @@ func TestRemoveSongFromPlaylist(t *testing.T) {
 func TestNoRemovingFromSavedPlaylist(t *testing.T) {
 	a := editTestApp()
 	a.playlists["20"] = &music.Playlist{ID: "20", Name: "飙升榜", Tracks: a.playlists["10"].Tracks}
-	a.route = route{page: pagePlaylist, id: "20"}
+	a.route.Set(route{page: pagePlaylist, id: "20"})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	if err := tt.RightClick("宝船"); err != nil {
@@ -144,7 +144,7 @@ func TestCreatePlaylistForSong(t *testing.T) {
 		t.Fatalf("%v; the menu shows %q", err, tt.Menu())
 	}
 	tt.Frame()
-	if !a.naming.open || a.naming.add == nil || a.naming.add.ID != "2" {
+	if !a.naming.open.Peek() || a.naming.add == nil || a.naming.add.ID != "2" {
 		t.Fatalf("the dialog is %+v, want it open to add song 2", a.naming)
 	}
 }
@@ -160,7 +160,7 @@ func TestRenamePlaylist(t *testing.T) {
 
 	a := editTestApp()
 	stub(a).rename = func(id string, name string) error { calls <- rename{id, name}; return nil }
-	a.route = route{page: pageHome}
+	a.route.Set(route{page: pageHome})
 	a.homeLoading = true
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
@@ -192,7 +192,7 @@ func TestRenamePlaylist(t *testing.T) {
 // The liked songs can't be renamed: they offer no menu.
 func TestNoRenamingLikedSongs(t *testing.T) {
 	a := editTestApp()
-	a.route = route{page: pageHome}
+	a.route.Set(route{page: pageHome})
 	a.homeLoading = true
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
@@ -210,7 +210,7 @@ func TestDeletePlaylist(t *testing.T) {
 	a := editTestApp()
 	stub(a).delete = func(id string) error { ids <- id; return nil }
 	a.homeLoading = true
-	a.route = route{page: pageHome}
+	a.route.Set(route{page: pageHome})
 	a.open(route{page: pagePlaylist, id: "10"})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
@@ -237,8 +237,8 @@ func TestDeletePlaylist(t *testing.T) {
 	if a.editable("10") != nil {
 		t.Error("the sidebar still lists it")
 	}
-	if a.route.page != pageHome || len(a.history) != 0 || len(a.forward) != 0 {
-		t.Errorf("on %+v, history %v, forward %v; want home with nowhere to go", a.route, a.history, a.forward)
+	if a.route.Peek().page != pageHome || len(a.history) != 0 || len(a.forward) != 0 {
+		t.Errorf("on %+v, history %v, forward %v; want home with nowhere to go", a.route.Peek(), a.history, a.forward)
 	}
 }
 
@@ -247,7 +247,7 @@ func TestCancelDeletingPlaylist(t *testing.T) {
 
 	a := editTestApp()
 	stub(a).delete = func(string) error { t.Error("deleted the playlist"); return nil }
-	a.route = route{page: pageHome}
+	a.route.Set(route{page: pageHome})
 	a.homeLoading = true
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
@@ -294,12 +294,12 @@ func TestPlaylistEditFrames(t *testing.T) {
 		save("playlist" + suffix)
 		a.newPlaylist(nil)
 		save("create" + suffix)
-		a.naming.open = false
+		a.naming.open.Set(false)
 		a.startRename(a.editable("11"))
 		save("rename" + suffix)
-		a.naming.open = false
+		a.naming.open.Set(false)
 		a.confirmDelete(a.editable("11"))
 		save("delete" + suffix)
-		a.deleting.open = false
+		a.deleting.open.Set(false)
 	}
 }

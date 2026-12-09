@@ -57,11 +57,11 @@ func TestSaveAlbum(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !wait(t, asked, "the save") || !a.albums[a.route.id].album.Saved {
+	if !wait(t, asked, "the save") || !a.albums[a.route.Peek().id].album.Saved {
 		t.Fatal("not saved")
 	}
 	tt.Click("已收藏")
-	if len(asked) > 0 || !a.albums[a.route.id].album.Saved {
+	if len(asked) > 0 || !a.albums[a.route.Peek().id].album.Saved {
 		t.Error("unsaved before the save landed")
 	}
 	answered()
@@ -72,7 +72,7 @@ func TestSaveAlbum(t *testing.T) {
 		t.Fatal("asked to save again")
 	}
 	answered()
-	if !a.albums[a.route.id].album.Saved {
+	if !a.albums[a.route.Peek().id].album.Saved {
 		t.Error("a refused unsave stayed")
 	}
 }
@@ -81,7 +81,7 @@ func TestSaveAlbum(t *testing.T) {
 // it, as the page opens again.
 func TestSavedAlbumsPage(t *testing.T) {
 	a, tt, answered := albumApp(t)
-	album := a.route
+	album := a.route.Peek()
 	tt.Click("收藏")
 	answered()
 	if err := tt.Click("收藏的专辑"); err != nil {
@@ -93,8 +93,8 @@ func TestSavedAlbumsPage(t *testing.T) {
 	}
 	tt.Click("迷跡波")
 	tt.Frame()
-	if a.route != album {
-		t.Fatalf("opened %+v", a.route)
+	if a.route.Peek() != album {
+		t.Fatalf("opened %+v", a.route.Peek())
 	}
 	tt.Click("已收藏")
 	answered()

@@ -128,12 +128,14 @@ func (a *app) playbackChanged() {
 		return
 	}
 	a.lyr = lyricsState{track: tr.ID, noneBefore: a.lyricsNone()}
+	bump(a.lyricsRev)
 	a.askLyrics(*tr, 0)
 	id := tr.ID
 	lyricsLater(lyricsWait, func() {
 		a.post(func() {
 			if a.lyr.track == id {
 				a.lyr.loaded = true
+				bump(a.lyricsRev)
 			}
 		})
 	})
@@ -169,6 +171,9 @@ func (a *app) askLyrics(t music.Track, retry int) {
 			a.lyr.loaded = true
 			if err == nil {
 				a.lyr.lines = lines
+			}
+			bump(a.lyricsRev)
+			if err == nil {
 				return
 			}
 			if retry < len(lyricsRetries) {
@@ -184,15 +189,16 @@ func (a *app) askLyrics(t music.Track, retry int) {
 	}()
 }
 
-// setLyrics gives the track playing lines, as loaded, for tests.
 // showsTranslation says whether the lyrics' translations show. The
 // sources that have them translate into Chinese only, so only a Chinese
 // interface shows them: an English or a Japanese one showed a Chinese
 // line under every line sung.
-func showsTranslation(c *ui.Context) bool { return strings.HasPrefix(c.Locale(), "zh") }
+func showsTranslation() bool { return strings.HasPrefix(ui.Current().Locale(), "zh") }
 
+// setLyrics gives the track playing lines, as loaded, for tests.
 func (a *app) setLyrics(lines []lyrics.Line) {
 	if tr := a.pl.Current(); tr != nil {
 		a.lyr = lyricsState{track: tr.ID, lines: lines, loaded: true}
+		bump(a.lyricsRev)
 	}
 }

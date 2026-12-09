@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygoify/internal/music"
@@ -16,7 +17,8 @@ import (
 // plays, only show what is known: asking as songs come and go would spend
 // the app's calls while the listener does nothing (DESIGN.md §4.2).
 
-// wantLike notes a song shown, to ask about once the frame is built.
+// wantLike notes a song shown, to ask about once the songs being shown
+// with it are.
 func (a *app) wantLike(id string) {
 	if id == "" || a.profile == nil {
 		return
@@ -25,6 +27,21 @@ func (a *app) wantLike(id string) {
 		return
 	}
 	a.want = append(a.want, id)
+	if a.likesQueued {
+		return
+	}
+	// Asked together, once what wants them has been made: the rows of a
+	// page ask one by one as they are.
+	a.likesQueued = true
+	ask := func() {
+		a.likesQueued = false
+		a.askLikes()
+	}
+	if a.ctx == nil {
+		ask()
+		return
+	}
+	a.ctx.Post(ask)
 }
 
 // askLikes asks which of the songs shown the listener likes, those not
@@ -71,6 +88,7 @@ func (a *app) askLikes() {
 					delete(a.asking, id)
 				}
 			}
+			bump(a.likedRev)
 		})
 	}()
 }
@@ -99,14 +117,15 @@ func (a *app) toggleLike(tr *music.Track) {
 		a.post(func() {
 			if err != nil {
 				a.setLiked(id, !like)
-				a.toast = locales.ActionFailed()
+				a.toast.Set(locales.ActionFailed())
 				return
 			}
 			// The liked songs' playlist changed: load it anew when shown.
 			for _, pl := range a.mine {
 				if pl.Liked {
 					delete(a.playlists, pl.ID)
-					if a.route.page == pagePlaylist && a.route.id == pl.ID {
+					bump(a.plRev)
+					if r := a.route.Peek(); r.page == pagePlaylist && r.id == pl.ID {
 						a.loadPlaylist(pl.ID, false)
 					}
 				}
@@ -133,9 +152,9 @@ func (a *app) likeCurrent() {
 	case a.profile == nil:
 		return // asked to sign in
 	case !a.isLiked(tr):
-		a.toast = locales.RemovedFromLiked()
+		a.toast.Set(locales.RemovedFromLiked())
 	default:
-		a.toast = locales.AddedToLiked()
+		a.toast.Set(locales.AddedToLiked())
 	}
 }
 
@@ -145,57 +164,79 @@ func (a *app) setLiked(id string, like bool) {
 	}
 	a.liked[id] = like
 	delete(a.asking, id)
+	bump(a.likedRev)
 }
 
 // likeButton is a heart that likes tr: filled in red once liked. Liking
 // pops it in on a spring while a ring swells around it and confetti flies
 // out; unliking lets it give a little.
-func (a *app) likeButton(c *ui.Context, tr *music.Track, size float32, color ui.Color) ui.Element {
-	liked := a.isLiked(tr)
-	icon, label := iconHeart, locales.Like()
-	if liked {
-		icon, color, label = iconHeartFill, a.pal.accent, locales.Unlike()
-	}
+func (a *app) likeButton(tr *music.Track, size float32, color s.Color) ui.Element {
+	c := ui.Current()
+	isLiked := ui.NewMemo(func() bool {
+		a.likedRev.Get()
+		return a.isLiked(tr)
+	})
 	// The burst goes on a wrapper, which the heart's pop does not scale.
-	wrap := ui.Box(c).Center()
-	var b ui.Element
-	wrap.Children(func() { b = iconButton(c, icon, size, color, label) })
-	scale := b.AnimateTo("pop", 1, ui.Animation{Spring: ui.SpringOptions{Duration: 550 * time.Millisecond, Bounce: 0.55}})
-	b.Scale(scale, scale)
-	burst := ui.Local(wrap, "burst", func() time.Time { return time.Time{} })
-	if b.Clicked() {
-		switch {
-		case a.profile == nil:
-		case liked:
-			b.Jump("pop", 0.8)
-		default:
-			b.Jump("pop", 0.2)
-			*burst = c.Now()
-		}
-		a.toggleLike(tr)
-	}
-	if !burst.IsZero() {
-		start, accent := *burst, a.pal.accent
-		wrap.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			if drawBurst(p, r, size, p.Now().Sub(start), accent) {
-				p.AnimationFrame()
+	wrap := ui.Box().Style(s.Align(s.Center), s.Justify(s.Center))
+	pop := ui.NewAnimated(1, ui.Animation{Spring: ui.SpringOptions{Duration: 550 * time.Millisecond, Bounce: 0.55}})
+	var burst time.Time
+	accent := a.pal.accent
+	wrap.Children(func() {
+		b := iconButtonDyn(
+			func() *ui.SVG {
+				if isLiked.Get() {
+					return iconHeartFill
+				}
+				return iconHeart
+			},
+			size,
+			func() s.Color {
+				if isLiked.Get() {
+					return accent
+				}
+				return color
+			},
+			func() string {
+				if isLiked.Get() {
+					return locales.Unlike()
+				}
+				return locales.Like()
+			},
+		).Style(ui.LivePose(ui.AnimatedPose{Scale: pop}))
+		b.OnClick(func() {
+			switch {
+			case a.profile == nil:
+			case isLiked.Peek():
+				pop.Jump(0.8)
+				pop.Set(1)
+			default:
+				pop.Jump(0.2)
+				pop.Set(1)
+				burst = c.Now()
+				wrap.Repaint()
 			}
+			a.toggleLike(tr)
 		})
-	}
+	})
+	wrap.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if !burst.IsZero() && drawBurst(p, r, size, p.Now().Sub(burst), p.Theme().Resolve(accent)) {
+			p.AnimationFrame()
+		}
+	})
 	return wrap
 }
 
 // burstColors are the confetti's colors, around the heart's red.
-var burstColors = []ui.Color{
-	ui.Hex("#ff4d6d"), ui.Hex("#ff9f1c"), ui.Hex("#ffd166"),
-	ui.Hex("#c77dff"), ui.Hex("#4cc9f0"), ui.Hex("#ff70a6"),
+var burstColors = []s.Color{
+	s.Hex("#ff4d6d"), s.Hex("#ff9f1c"), s.Hex("#ffd166"),
+	s.Hex("#c77dff"), s.Hex("#4cc9f0"), s.Hex("#ff70a6"),
 }
 
 const burstTime = 750 * time.Millisecond
 
 // drawBurst draws the burst of a heart of size in r, at elapsed since the
 // like, and reports whether it goes on.
-func drawBurst(p *ui.Painter, r ui.Rect, size float32, elapsed time.Duration, accent ui.Color) bool {
+func drawBurst(p *ui.Painter, r ui.Rect, size float32, elapsed time.Duration, accent s.Color) bool {
 	t := float32(elapsed) / float32(burstTime)
 	if t >= 1 || t < 0 {
 		return false

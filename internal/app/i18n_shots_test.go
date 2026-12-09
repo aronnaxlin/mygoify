@@ -74,7 +74,7 @@ func TestI18nVisualLayouts(t *testing.T) {
 		aNP := newTestApp()
 		aNP.settings = defaultSettings()
 		aNP.pl.Cue([]music.Track{tr})
-		aNP.nowPlaying = true
+		aNP.nowPlaying.Set(true)
 		ttNP := ui.NewTester(aNP.view, 1000, 700)
 		ttNP.Frame()
 		savePNG("nowplaying-"+lang+".png", ttNP.Image())

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/glass"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygoify/internal/music"
@@ -22,16 +23,16 @@ const sidebarWidth = 232
 // MinWidth.
 const narrowWidth = 640
 
-// narrow reports whether the content is narrower than narrowWidth.
-func narrow(c *ui.Context) bool {
-	w, _ := c.Size()
-	return w-sidebarWidth < narrowWidth
+// narrow reports whether the content is narrower than narrowWidth; read in
+// a binding, it follows the window's width.
+func (a *app) narrow() bool {
+	return a.mainSize().Get().Width-sidebarWidth < narrowWidth
 }
 
 // headerArt is how wide a page's cover, or an artist's photo, is in its
-// header.
-func headerArt(c *ui.Context) float32 {
-	if narrow(c) {
+// header, as the window is when the page opens.
+func (a *app) headerArt() float32 {
+	if ui.Untrack(a.narrow) {
 		return 160
 	}
 	return 212
@@ -42,114 +43,197 @@ func headerArt(c *ui.Context) float32 {
 // app asks nothing (DESIGN.md §4.2). A test sets it.
 var windowShows = func(a *app) bool { return a.win == nil || a.win.IsVisible() }
 
-func (a *app) view(c *ui.Context) {
-	// The hearts ask about what the frame shows, once it is built: its
-	// rows, and the song playing, which the player bar's heart shows.
-	if windowShows(a) {
-		if tr := a.pl.Current(); tr != nil {
+func (a *app) view() {
+	c := ui.Current()
+	c.SetThemes(appThemes())
+	a.pal = appPalette
+	a.size, a.ctx = c.Size(), c
+	p := a.pal
+
+	a.shortcuts()
+	a.watchPlaybackClock()
+
+	// The heart of the song playing, which the player bar shows, is asked
+	// about as the song changes, while the window shows.
+	ui.Watch(a.ps.track.Get, func(tr, _ *music.Track) {
+		if tr != nil && windowShows(a) {
 			a.wantLike(tr.ID)
 		}
-	}
-	defer a.askLikes()
-	t := *c.Theme()
-	a.pal = paletteFor(&t)
-	p := a.pal
-	t.Accent, t.AccentText = p.accent, p.onAccent
-	t.Selection = p.accent.Alpha(0.3)
-	c.SetTheme(&t)
+	})
 
-	a.shortcuts(c)
+	vib := c.Vibrancy()
+	c.Root().Style(s.Dynamic(func() s.Attr {
+		if vib.Get() {
+			return s.Background(s.Transparent)
+		}
+		return s.Attr{}
+	}))
 
-	if c.Vibrancy() {
-		c.Root().Background(ui.Transparent)
-	}
-	root := ui.Box(c).Fill()
-	if !c.Focused(a.searchBox) {
-		// Space plays and pauses wherever the focus is, as in Music. On
-		// the container around everything, it comes before a button the
-		// pointer focused, which would take Space as a click; on the
-		// window, it would come after.
-		root.OnShortcut(0, ui.KeySpace, a.pl.TogglePlay)
-		// And where nothing has the focus, as once Now Playing covers the
-		// button that had it.
-		c.OnShortcut(0, ui.KeySpace, a.pl.TogglePlay)
-	}
-	npOpen, npSettled := a.npState(c)
+	// Content is under the bars while the page is scrolled from its top, or
+	// has more below the player.
+	ui.Watch(func() [2]bool {
+		y := a.pageScroll.Y()
+		maxY := a.pageScroll.MaxY()
+		extra := float32(32)
+		if a.route.Get().page == pageHome {
+			extra = 48
+		}
+		return [2]bool{y > 0.5, maxY-y > extra+0.5}
+	}, func(edges, _ [2]bool) {
+		a.underTop.Set(edges[0])
+		a.underBottom.Set(edges[1])
+	})
+
+	// A message shows as a toast, as often as it is set.
+	ui.Watch(a.toast.Get, func(msg, _ string) {
+		if msg != "" {
+			c.Toast(msg)
+		}
+	})
+
+	npOpen := ui.NewMemo(func() bool {
+		return a.nowPlaying.Get() && a.ps.track.Get() != nil
+	})
+
+	// The notch and the other windows keep in step with playback.
+	ui.Watch(a.ps.rev.Get, func(_, _ int) {
+		a.syncWindows()
+	})
+
+	root := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
+	// Space plays and pauses wherever the focus is, as in Music, except
+	// while typing in the search box. On the container around everything,
+	// it comes before a button the pointer focused, which would take Space
+	// as a click.
+	root.OnKey(func(ev ui.KeyEvent) bool {
+		if ev.Mods == 0 && ev.Key == ui.KeySpace && !a.searchBox.Focused() {
+			a.pl.TogglePlay()
+			return true
+		}
+		return false
+	})
+	// And where nothing has the focus, as once Now Playing covers the
+	// button that had it.
+	ui.Show(func() bool { return !a.searchBox.Focused() }, func() {
+		ui.Shortcut(0, ui.KeySpace, a.pl.TogglePlay)
+	})
+
+	// Covered by Now Playing, the pages are not made, which would cost
+	// each of its frames as much again as the stage itself. Where they are
+	// scrolled is the app's (pageScroll, navScroll), so they show again as
+	// they were.
+	npCovered := ui.NewMemo(func() bool { return npOpen.Get() && a.npT.Get() >= 1 })
+
 	root.Children(func() {
-		page := ui.Row(c).Fill().AlignItems(ui.Stretch)
+		page := ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch))
 		page.Children(func() {
-			if npOpen && npSettled {
-				// Covered by Now Playing: not built, which would cost each
-				// of its frames as much again as the stage itself. Where
-				// it is scrolled is the app's (pageScroll, navScroll,
-				// trackList), so it shows again as it was.
-				return
-			}
-			side := ui.Column(c).Width(sidebarWidth)
-			if !c.Vibrancy() {
-				side.Background(p.sidebar)
-			}
-			side.Children(func() { a.sidebar(c) })
-			// Keyed, so that a popover of the sidebar opening or closing
-			// keeps what the page and its bars hold, their edges' fades.
-			ui.Box(c.Key("main")).Grow(1).Background(p.bg).BorderWidth(0, 0, 0, 1).BorderColor(p.hairline).Children(func() {
-				a.content(c)
-				// The bars float over the page, which scrolls under them:
-				// positioned, they paint over it.
-				a.pageTop(c)
-				a.playerBar(c)
+			ui.Show(func() bool { return !npCovered.Get() }, func() {
+				side := ui.Column().Style(
+					s.Width(sidebarWidth),
+					s.Dynamic(func() s.Attr {
+						if !vib.Get() {
+							return s.Background(p.sidebar)
+						}
+						return s.Attr{}
+					}),
+				)
+				side.Children(a.sidebar)
+				// Keyed, so that a popover of the sidebar opening or closing
+				// keeps what the page and its bars hold, their edges' fades.
+				ui.Box().Key("main").Style(s.Grow(1), s.Background(p.bg), s.BorderWidth(0, 0, 0, 1), s.BorderColor(p.hairline)).Children(func() {
+					a.content()
+					// The bars float over the page, which scrolls under them:
+					// positioned, they paint over it.
+					a.pageTop()
+					a.playerBar()
+				})
 			})
 		})
-		a.nowPlayingLayer(c, npOpen, npSettled)
+		a.nowPlayingLayer(npOpen)
 	})
-	a.onboardingDialog(c)
-	a.playlistNameDialog(c)
-	a.deletePlaylistDialog(c)
-	if a.toast != "" {
-		c.Toast(a.toast)
-		a.toast = ""
-	}
-	a.syncWindows()
+	a.onboardingDialog()
+	a.playlistNameDialog()
+	a.deletePlaylistDialog()
 }
 
-func (a *app) shortcuts(c *ui.Context) {
+// watchPlaybackClock sets a.ps.pos at each second while music plays, for
+// what shows the time.
+func (a *app) watchPlaybackClock() {
+	c := ui.Current()
+	ui.Watch(func() bool {
+		return a.ps.playing.Get() && a.ps.ready.Get()
+	}, func(live, _ bool) {
+		if !live {
+			return
+		}
+		var cancel func()
+		var schedule func()
+		schedule = func() {
+			pos := a.pl.Position()
+			a.ps.pos.Set(pos)
+			if !a.pl.Playing() || !a.pl.Ready() {
+				return
+			}
+			cancel = c.After(time.Second-pos%time.Second+10*time.Millisecond, schedule)
+		}
+		pos := a.pl.Position()
+		cancel = c.After(time.Second-pos%time.Second+10*time.Millisecond, schedule)
+		ui.OnCleanup(func() {
+			if cancel != nil {
+				cancel()
+			}
+		})
+	})
+}
+
+func (a *app) shortcuts() {
 	// The side buttons of a mouse, the keys of keyboards that have them
 	// and swipes between pages, and the keys of Music.
-	c.OnShortcut(0, ui.KeyBack, a.back)
-	c.OnShortcut(0, ui.KeyForward, a.goForward)
-	c.OnShortcut(ui.Cmd, ui.KeyBracketLeft, a.back)
-	c.OnShortcut(ui.Cmd, ui.KeyBracketRight, a.goForward)
-	c.OnShortcut(ui.Cmd, ui.KeyF, func() {
-		a.nowPlaying = false
-		a.searchBox.Focus(c)
+	ui.Shortcut(0, ui.KeyBack, a.back)
+	ui.Shortcut(0, ui.KeyForward, a.goForward)
+	ui.Shortcut(ui.Cmd, ui.KeyBracketLeft, a.back)
+	ui.Shortcut(ui.Cmd, ui.KeyBracketRight, a.goForward)
+	ui.Shortcut(ui.Cmd, ui.KeyF, func() {
+		a.nowPlaying.Set(false)
+		ui.Flush()
+		a.searchBox.Focus()
 	})
-	if a.nowPlaying {
-		c.OnShortcut(0, ui.KeyEscape, func() { a.nowPlaying = false })
+	ui.Show(a.nowPlaying, func() {
+		ui.Shortcut(0, ui.KeyEscape, func() { a.nowPlaying.Set(false) })
 		// ⌘ and a number choose Now Playing's tab of that place.
-		if a.pl.Current() != nil {
-			for i, t := range a.npTabs() {
-				c.OnShortcut(ui.Cmd, ui.Key1+ui.Key(i), func() { a.choosePane(t.pane) })
+		ui.Dynamic(func() {
+			if a.ps.track.Get() == nil {
+				return
 			}
-		}
-	}
+			a.settingsRev.Get()
+			for i, t := range a.npTabs() {
+				pane := t.pane
+				ui.Shortcut(ui.Cmd, ui.Key1+ui.Key(i), func() { a.choosePane(pane) })
+			}
+		})
+	})
 }
 
-// go opens a page, remembering the one before for the back button, and
+// open opens a page, remembering the one before for the back button, and
 // closes Now Playing over it, though it is the page open.
 func (a *app) open(r route) {
-	a.nowPlaying = false
-	if r == a.route {
+	a.nowPlaying.Set(false)
+	cur := a.route.Peek()
+	if r == cur {
 		return
 	}
-	a.history, a.forward = append(a.history, a.route), nil
+	a.history, a.forward = append(a.history, cur), nil
+	bump(a.historyRev)
 	a.show(r)
 }
 
 // show shows the page of r.
 func (a *app) show(r route) {
-	a.route = r
+	a.route.Set(r)
 	if r.page == pageSearch {
-		a.query, a.searched = r.query, r
+		a.query.Set(r.query)
+		a.searched = r
+		bump(a.pageRev)
 	}
 	a.load(r)
 }
@@ -177,16 +261,17 @@ func (a *app) load(r route) {
 // back goes to the page before, as the back button of a mouse does, or
 // closes Now Playing, which covers the pages.
 func (a *app) back() {
-	if a.nowPlaying {
-		a.nowPlaying = false
+	if a.nowPlaying.Peek() {
+		a.nowPlaying.Set(false)
 		return
 	}
 	if len(a.history) == 0 {
 		return
 	}
-	a.forward = append(a.forward, a.route)
+	a.forward = append(a.forward, a.route.Peek())
 	r := a.history[len(a.history)-1]
 	a.history = a.history[:len(a.history)-1]
+	bump(a.historyRev)
 	a.show(r)
 }
 
@@ -196,86 +281,101 @@ func (a *app) goForward() {
 	if len(a.forward) == 0 {
 		return
 	}
-	a.history = append(a.history, a.route)
+	a.history = append(a.history, a.route.Peek())
 	r := a.forward[len(a.forward)-1]
 	a.forward = a.forward[:len(a.forward)-1]
-	a.nowPlaying = false
+	bump(a.historyRev)
+	a.nowPlaying.Set(false)
 	a.show(r)
 }
 
-func (a *app) sidebar(c *ui.Context) {
+func (a *app) sidebar() {
 	// Under the window buttons where they sit over the sidebar, as the
 	// traffic lights do; elsewhere, as close to the top as to the sides.
-	top := float32(14)
-	if c.TitleBar().Left > 0 {
-		top = topBar(c) + 4
-	}
+	tb := ui.Current().TitleBar()
 	// Where nothing in it takes the press, the sidebar moves the window, as
 	// the title bar it reaches up into would.
-	ui.Column(c).Fill().Padding(top, 14, 14, 14).Gap(4).DragWindow().Children(func() {
-		a.searchField(c)
-
-		ui.Scroll(c.Key("nav")).TrackScroll(&a.navScroll).Grow(1).Margin(0, -6).Padding(0, 6).Gap(4).Children(func() {
-			a.navItem(c, iconHome, locales.NavHome(), route{page: pageHome})
-			if a.searched.query != "" {
-				a.navItem(c, iconSearch, locales.NavSearchResults(), a.searched)
+	ui.Column().Style(
+		s.Width(s.Fill), s.Height(s.Fill), s.Gap(4),
+		s.Dynamic(func() s.Attr {
+			top := float32(14)
+			if tb.Get().Left > 0 {
+				top = topBar() + 4
 			}
-			a.navItem(c, iconAlbum, locales.SavedAlbums(), route{page: pageSavedAlbums})
-			a.myPlaylists(c, locales.MyPlaylists(), a.mine, true, &a.mineCollapsed)
-			a.myPlaylists(c, locales.SavedPlaylists(), a.saved, false, &a.savedCollapsed)
+			return s.Padding(top, 14, 14, 14)
+		}),
+	).DragWindow().Children(func() {
+		a.searchField()
+
+		ui.ScrollView().Key("nav").TrackScroll(a.navScroll).Style(s.Grow(1), s.Margin(0, -6), s.Padding(0, 6), s.Gap(4)).Children(func() {
+			a.navItem(iconHome, locales.NavHome(), route{page: pageHome})
+			ui.Dynamic(func() {
+				a.pageRev.Get()
+				if a.searched.query != "" {
+					a.navItem(iconSearch, locales.NavSearchResults(), a.searched)
+				}
+			})
+			a.navItem(iconAlbum, locales.SavedAlbums(), route{page: pageSavedAlbums})
+			a.myPlaylists(locales.MyPlaylists(), true, a.mineCollapsed)
+			a.myPlaylists(locales.SavedPlaylists(), false, a.savedCollapsed)
 		})
 
 		// What plays, as a card at the foot of the sidebar, over who listens.
-		if tr := a.pl.Current(); tr != nil {
-			a.sidebarNowPlaying(c, tr)
-		}
-		a.accountRow(c)
+		ui.DynamicOn(a.ps.track.Get, func(tr *music.Track) {
+			if tr != nil {
+				a.sidebarNowPlaying(tr)
+			}
+		})
+		a.accountRow()
 	})
 }
 
-func (a *app) navItem(c *ui.Context, icon *ui.SVG, label string, r route) {
+func (a *app) navItem(icon *ui.SVG, label string, r route) {
 	p := a.pal
-	selected := a.route.page == r.page && !a.nowPlaying
-	b := ui.ButtonBase(c.Key(label)).Height(34).PaddingX(10).Gap(10).Radius(8).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false)
-	bg := ui.Transparent
-	switch {
-	case selected:
-		bg = p.press
-	case b.Hovered():
-		bg = p.hover
-	}
-	b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond}))
-	color := p.text
-	if selected {
-		color = p.accent
-	}
+	selected := ui.NewMemo(func() bool {
+		return a.route.Get().page == r.page && !a.nowPlaying.Get()
+	})
+	b := ui.ButtonBase().Key(label).Style(
+		s.Height(34), s.Padding(0, 10, 0, 10), s.Gap(10), s.Radius(8),
+		s.Align(s.Center), s.Justify(s.Start),
+		s.Background(func() s.Color {
+			if selected.Get() {
+				return p.press
+			}
+			return s.Transparent
+		}),
+		s.Hover(s.Background(p.hover)),
+		hoverColor120,
+	).FocusRing(false)
 	b.Children(func() {
-		ui.Icon(c, icon).Size(17, 17).TextColor(color)
-		ui.Text(c, label).FontSize(13.5).FontWeight(500).TextColor(p.text)
+		ui.Icon(icon).Style(
+			s.Width(17), s.Height(17),
+			s.TextColor(func() s.Color {
+				if selected.Get() {
+					return p.accent
+				}
+				return p.text
+			}),
+		)
+		ui.Text(label).Style(s.FontSize(13.5), s.FontWeight(500), s.TextColor(p.text))
 	})
-	if b.Clicked() {
-		a.open(r)
-	}
+	b.OnClick(func() { a.open(r) })
 }
 
-func (a *app) sidebarNowPlaying(c *ui.Context, tr *music.Track) {
+func (a *app) sidebarNowPlaying(tr *music.Track) {
 	p := a.pal
-	card := ui.ButtonBase(c.Key("np-card")).Gap(10).Padding(8).Radius(12).AlignItems(ui.Center).FocusRing(false).Label(locales.NowPlaying())
-	bg := p.hover
-	if card.Hovered() {
-		bg = p.press
-	}
-	card.Background(card.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond}))
+	card := ui.ButtonBase().Key("np-card").Style(
+		s.Gap(10), s.Padding(8), s.Radius(12), s.Align(s.Center),
+		s.Background(p.hover), s.Hover(s.Background(p.press)), hoverColor120,
+	).FocusRing(false).Label(locales.NowPlaying())
 	card.Children(func() {
-		a.cover(c, tr.Album.Images, 96, 40, 6).Shadow(0, 2, 6, 0, p.cardShade)
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, tr.Name).FontSize(12.5).FontWeight(600).SingleLine()
-			a.artistLinks(c, tr, p.muted, p.text).FontSize(11.5).SingleLine()
+		a.cover(tr.Album.Images, 96, 40, 6).Style(s.Shadow(s.BoxShadow{X: 0, Y: 2, Blur: 6, Spread: 0, Color: p.cardShade}))
+		ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+			ui.Text(tr.Name).Style(s.FontSize(12.5), s.FontWeight(600), s.SingleLine(true))
+			a.artistLinks(tr, p.muted, p.text).Style(s.FontSize(11.5), s.SingleLine(true))
 		})
 	})
-	if card.Clicked() {
-		a.nowPlaying = true
-	}
+	card.OnClick(func() { a.nowPlaying.Set(true) })
 }
 
 // playerBarHeight is the height of the player along the foot of the pages.
@@ -286,8 +386,8 @@ const pageGap = 12
 
 // insets returns the room the bars over a page take at its top and its
 // bottom: pages pad their content by it, and scroll under the bars.
-func (a *app) insets(c *ui.Context) (top, bottom float32) {
-	top = topBar(c)
+func (a *app) insets() (top, bottom float32) {
+	top = topBar()
 	if runtime.GOOS == "darwin" {
 		// The edge reaches a little below the traffic lights' strip.
 		top += topEdgePad
@@ -306,105 +406,102 @@ const buttonsHeight = topBarHeight + topEdgePad
 // topBar returns the height of the strip along the top of the window, as
 // tall as the window buttons and the room above and below them, which
 // what sits in it centers on.
-func topBar(c *ui.Context) float32 {
+func topBar() float32 {
 	if runtime.GOOS != "darwin" {
 		// The whole edge, which the buttons fill: what sits in the strip
 		// centers on their glyphs.
 		return buttonsHeight
 	}
-	return max(c.TitleBar().Height, topBarHeight)
+	return max(ui.Current().TitleBar().Peek().Height, topBarHeight)
 }
 
 // topBarHeight is the least height of the strip along the top.
 const topBarHeight = 40
 
-// startMark marks where a page's content starts, first in what scrolls:
-// once it has moved up, content is under the bar at the top.
-func (a *app) startMark(c *ui.Context) {
-	b := ui.Box(c.Key("start-mark")).Height(0).Bounds()
-	if b.W > 0 {
-		top, _ := a.insets(c)
-		a.underTop = b.Y < top+pageGap-0.5
-	}
-}
-
-// endMark marks where a page's content ends, last in what scrolls: while it
-// is below the top of the player, content is under the player.
-func (a *app) endMark(c *ui.Context) {
-	b := ui.Box(c.Key("end-mark")).Height(0).Bounds()
-	if b.W > 0 {
-		_, h := c.Size()
-		_, bottom := a.insets(c)
-		a.underBottom = b.Y > h-bottom+0.5
-	}
-}
-
-// edgeShown returns how much of a scroll edge shows over el: fully while
-// content is under its bar, and none at rest, as AppKit shows its edges.
-func edgeShown(el ui.Element, under bool) float32 {
-	target := float32(0)
-	if under {
-		target = 1
-	}
-	return el.AnimateTo("shown", target, ui.Animation{Duration: 180 * time.Millisecond})
+// edgeShown returns how much of a scroll edge shows: fully while content
+// is under its bar, and none at rest, as AppKit shows its edges.
+func edgeShown(under func() bool) *ui.Animated {
+	return ui.AnimateTo(func() float32 {
+		if under() {
+			return 1
+		}
+		return 0
+	}, ui.Animation{Duration: 180 * time.Millisecond})
 }
 
 // pageTop is the strip over the top of a page, frosting what scrolls under
 // it as macOS 26's hard scroll edge does: it drags the window, and holds
 // the back button once there is a page to go back to.
-func (a *app) pageTop(c *ui.Context) {
-	top, _ := a.insets(c)
-	edge := ui.Box(c.Key("top-edge")).Absolute().Top(0).Left(0).Right(0).Height(top).DragWindow().
-		Material(glass.ScrollEdge{Hard: true, Background: a.pal.bg})
-	edge.Opacity(edgeShown(edge, a.underTop))
-	if len(a.history) > 0 || len(a.forward) > 0 {
-		ui.Row(c).Absolute().Top(0).Left(20).Height(topBar(c)).AlignItems(ui.Center).Children(func() {
-			back := iconButton(c.Key("back"), iconBack, 18, a.pal.muted, locales.Back()).Disabled(len(a.history) == 0)
-			if len(a.history) == 0 {
-				back.Opacity(0.35)
-			}
-			if back.Clicked() {
-				a.back()
-			}
-			if len(a.forward) > 0 && iconButton(c.Key("forward"), iconForward, 18, a.pal.muted, locales.Forward()).Clicked() {
-				a.goForward()
-			}
+func (a *app) pageTop() {
+	top, _ := a.insets()
+	shown := edgeShown(a.underTop.Get)
+	ui.Box().Key("top-edge").Style(
+		s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(top),
+		ui.LiveOpacity(shown),
+	).DragWindow().Material(glass.ScrollEdge{Hard: true, Background: a.pal.bg})
+	hasNav := ui.NewMemo(func() bool {
+		a.historyRev.Get()
+		return len(a.history) > 0 || len(a.forward) > 0
+	})
+	hasBack := ui.NewMemo(func() bool {
+		a.historyRev.Get()
+		return len(a.history) > 0
+	})
+	hasForward := ui.NewMemo(func() bool {
+		a.historyRev.Get()
+		return len(a.forward) > 0
+	})
+	ui.Show(hasNav, func() {
+		ui.Row().Style(s.Position(s.Absolute), s.Top(0), s.Left(20), s.Height(topBar()), s.Align(s.Center)).Children(func() {
+			iconButton(iconBack, 18, a.pal.muted, locales.Back()).
+				Key("back").
+				Disabled(func() bool { return !hasBack.Get() }).
+				Style(ui.LiveOpacity(func() float32 {
+					if !hasBack.Get() {
+						return 0.35
+					}
+					return 1
+				})).
+				OnClick(a.back)
+			ui.Show(hasForward, func() {
+				iconButton(iconForward, 18, a.pal.muted, locales.Forward()).Key("forward").OnClick(a.goForward)
+			})
 		})
-	}
+	})
 }
 
-func (a *app) content(c *ui.Context) {
-	// A new page starts at its top. Not as it is opened: a control in a
-	// list, as a page's tabs in its header, opens it as the list builds.
-	if a.scrolled != a.route {
-		a.trackList, a.pageScroll, a.scrolled = ui.ListState{}, ui.ScrollState{}, a.route
-	}
-	// Pages mark where their content is, as they scroll.
-	a.underTop, a.underBottom = false, false
-	switch a.route.page {
-	case pageHome:
-		a.homePage(c)
-	case pagePlaylist:
-		a.playlistPage(c)
-	case pageSearch:
-		a.searchPage(c)
-	case pageArtist:
-		a.artistPage(c)
-	case pageAlbum:
-		a.albumPage(c)
-	case pageSavedAlbums:
-		a.savedAlbumsView(c)
-	}
+func (a *app) content() {
+	ui.DynamicOn(a.route.Get, func(r route) {
+		// A new page starts at its top.
+		if a.scrolled != r {
+			a.pageScroll.ScrollTo(0, 0)
+			a.scrolled = r
+		}
+		switch r.page {
+		case pageHome:
+			a.homePage()
+		case pagePlaylist:
+			a.playlistPage()
+		case pageSearch:
+			a.searchPage()
+		case pageArtist:
+			a.artistPage()
+		case pageAlbum:
+			a.albumPage()
+		case pageSavedAlbums:
+			a.savedAlbumsView()
+		}
+	})
 }
 
 // centered shows a message, with a retry button if retry is set: what a
 // page shows in place of what failed to load.
-func (a *app) centered(c *ui.Context, err string, retry func()) {
-	top, bottom := a.insets(c)
-	ui.Column(c).Grow(1).Padding(top, 0, bottom, 0).Center().Gap(12).Children(func() {
-		ui.Text(c, err).TextColor(a.pal.muted).FontSize(13)
-		if retry != nil && ui.Button(c, locales.Retry()).Clicked() {
-			retry()
+func (a *app) centered(err string, retry func()) {
+	top, bottom := a.insets()
+	ui.Column().Style(s.Grow(1), s.Padding(top, 0, bottom, 0), s.Align(s.Center), s.Justify(s.Center), s.Gap(12)).Children(func() {
+		ui.Text(err).Style(s.TextColor(a.pal.muted), s.FontSize(13))
+		if retry != nil {
+			ui.Button(locales.Retry()).Key("retry").OnClick(retry)
 		}
 	})
 }
@@ -423,11 +520,13 @@ func failed(err error, msg string) string {
 
 func (a *app) loadHome() {
 	a.homeLoading, a.homeErr = true, ""
+	bump(a.homeRev)
 	at := time.Now()
 	go func() {
 		home, err := a.lib.Home()
 		a.post(func() {
 			a.homeLoading = false
+			defer bump(a.homeRev)
 			if err != nil {
 				// What shows stays, to try once more.
 				if len(a.home.Recent) == 0 && len(a.home.TopTracks) == 0 {
@@ -465,10 +564,12 @@ func (a *app) loadPlaylist(id string, thenPlay bool) {
 	}
 	a.loadingPl[id] = true
 	delete(a.plErr, id)
+	bump(a.plRev)
 	go func() {
 		pl, err := a.lib.Playlist(id)
 		a.post(func() {
 			delete(a.loadingPl, id)
+			defer bump(a.plRev)
 			if err != nil {
 				a.plErr[id] = failed(err, locales.PlaylistLoadFailed())
 				return
@@ -496,10 +597,12 @@ func (a *app) moreLiked() {
 		return
 	}
 	pg.loading, pg.err = true, ""
+	bump(a.likedRev)
 	go func() {
 		tracks, more, err := a.lib.LikedMore()
 		a.post(func() {
 			pg.loading = false
+			defer bump(a.likedRev)
 			if a.playlists["liked"] != pl {
 				// The songs were read again meanwhile, and the page is in
 				// what it shows already.
@@ -512,6 +615,8 @@ func (a *app) moreLiked() {
 			pg.more, pl.More = more, more
 			pl.Tracks = append(pl.Tracks, tracks...)
 			a.setLikes(tracks)
+			// The liked songs' page lists them.
+			bump(a.plRev)
 		})
 	}()
 }

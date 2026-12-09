@@ -36,6 +36,7 @@ func TestTurnOffUpdateChecks(t *testing.T) {
 	a.settings = defaultSettings()
 	a.updates = true
 	tt := ui.NewTester(a.settingsView, 560, 2000)
+	defer tt.Close()
 	tt.Frame()
 	// The row's title is labelled as its switch is: click the switch, at
 	// the row's end.
@@ -45,7 +46,7 @@ func TestTurnOffUpdateChecks(t *testing.T) {
 		if !ok {
 			t.Fatalf("no row %s", title)
 		}
-		tt.ClickAt(560-28-16-12, r.Y+r.H/2)
+		tt.ClickAt(ui.Point{X: 560 - 28 - 16 - 12, Y: r.Y + r.H/2})
 		tt.Frame()
 	}
 	toggle("自动检查更新")
@@ -58,6 +59,7 @@ func TestTurnOffUpdateChecks(t *testing.T) {
 	}
 	// It does turn on while the updater checks.
 	checks = true
+	bump(a.updaterRev)
 	tt.Frame()
 	toggle("自动下载并安装")
 	if !downloads {
@@ -74,6 +76,7 @@ func TestCheckForUpdatesFromSettings(t *testing.T) {
 	a.updates = true
 	a.profile = &music.User{ID: "1"}
 	tt := ui.NewTester(a.settingsView, 560, 2000)
+	defer tt.Close()
 	tt.Frame()
 	if err := tt.Click("检查更新"); err != nil {
 		t.Fatal(err)

@@ -16,6 +16,89 @@ import (
 	"mygoify/locales"
 )
 
+func bump(s *ui.Signal[int]) {
+	if s != nil {
+		s.Set(s.Peek() + 1)
+	}
+}
+
+// playerState mirrors playback.Player into signals, so that views follow
+// what plays without asking every frame.
+type playerState struct {
+	track    *ui.Signal[*music.Track]
+	playing  *ui.Signal[bool]
+	loading  *ui.Signal[bool]
+	ready    *ui.Signal[bool]
+	err      *ui.Signal[string]
+	shuffle  *ui.Signal[bool]
+	repeat   *ui.Signal[playback.RepeatMode]
+	queueRev *ui.Signal[int]
+	pos      *ui.Signal[time.Duration]
+	dur      *ui.Signal[time.Duration]
+	rev      *ui.Signal[int]
+
+	lastQueueLen int
+	lastOrderLen int
+	lastAt       int
+	lastQueuePtr *music.Track
+	lastOrderPtr *int
+	lastShuffle  bool
+}
+
+func newPlayerState() playerState {
+	return playerState{
+		track: ui.NewSignalFunc[*music.Track](nil, func(a, b *music.Track) bool {
+			return (a == nil && b == nil) || sameTrack(a, b)
+		}),
+		playing:  ui.NewSignal(false),
+		loading:  ui.NewSignal(false),
+		ready:    ui.NewSignal(false),
+		err:      ui.NewSignal(""),
+		shuffle:  ui.NewSignal(false),
+		repeat:   ui.NewSignal(playback.RepeatOff),
+		queueRev: ui.NewSignal(0),
+		pos:      ui.NewSignal(time.Duration(0)),
+		dur:      ui.NewSignal(time.Duration(0)),
+		rev:      ui.NewSignal(0),
+		lastAt:   -1,
+	}
+}
+
+// syncPlayer sets the signals of playerState from the player.
+func (a *app) syncPlayer() {
+	pl := a.pl
+	if pl == nil || a.ps.track == nil {
+		return
+	}
+	ps := &a.ps
+	ps.track.Set(pl.Current())
+	ps.playing.Set(pl.Playing())
+	ps.loading.Set(pl.Loading())
+	ps.ready.Set(pl.Ready())
+	ps.err.Set(pl.Err())
+	ps.shuffle.Set(pl.Shuffle())
+	ps.repeat.Set(pl.Repeat())
+	ps.pos.Set(pl.Position())
+	ps.dur.Set(pl.Duration())
+
+	q := pl.Queue()
+	order, at := pl.PlayOrder()
+	var qptr *music.Track
+	if len(q) > 0 {
+		qptr = &q[0]
+	}
+	var optr *int
+	if len(order) > 0 {
+		optr = &order[0]
+	}
+	if len(q) != ps.lastQueueLen || len(order) != ps.lastOrderLen || at != ps.lastAt || qptr != ps.lastQueuePtr || optr != ps.lastOrderPtr || pl.Shuffle() != ps.lastShuffle {
+		ps.lastQueueLen, ps.lastOrderLen, ps.lastAt = len(q), len(order), at
+		ps.lastQueuePtr, ps.lastOrderPtr, ps.lastShuffle = qptr, optr, pl.Shuffle()
+		bump(ps.queueRev)
+	}
+	bump(ps.rev)
+}
+
 type pageKind int
 
 const (
@@ -52,6 +135,10 @@ type route struct {
 
 // app is the state both windows show. Everything in it is read and changed
 // on the main thread: by the views, and by goroutines through post.
+//
+// What the views show of the plain fields they follow through the
+// revision signals beside them (accountRev, mineRev…), which whatever
+// changes those fields bumps.
 type app struct {
 	win   *mygo.Window
 	notch *notch
@@ -59,6 +146,7 @@ type app struct {
 	art   *artCache
 	lib   library.Library
 	pl    *playback.Player
+	ps    playerState
 	pal   palette
 	// backend is what pl plays through, and svc Soloist's service, nil
 	// unless the app runs it (connectSpotify).
@@ -68,77 +156,90 @@ type app struct {
 	// days after it was built (DESIGN.md §4.2): zero until read.
 	soloistVer soloist.Version
 
-	route   route
-	history []route
-	forward []route // the pages gone back from, the last first to go to
+	route      *ui.Signal[route]
+	history    []route
+	forward    []route // the pages gone back from, the last first to go to
+	historyRev *ui.Signal[int]
 
 	profile     *music.User
 	mine, saved []music.Playlist // the listener's playlists: made, and saved
+	accountRev  *ui.Signal[int]  // profile changed
+	mineRev     *ui.Signal[int]  // mine or saved changed
 	ob          onboardState
-	keep        secret.Store    // the listener's secrets, as the app started, or as a test sets them
-	live        bool            // the library and the player are Spotify's, not the fake ones
-	accountOpen bool            // the dropdown of the account row shows
-	naming      nameDialog      // the name of a playlist asked for
-	deleting    deleteDialog    // whether to delete a playlist, asked
-	liked       map[string]bool // whether the listener likes each song asked about
-	asking      map[string]bool // the songs asked about, whose answer is coming
-	want        []string        // the songs shown in this frame, to ask about
-	likedPage   paged           // the liked songs, as they load past their first page
-	toast       string          // a message to show once
+	obView      *ui.Signal[obView]   // what the onboarding dialog shows, as ob last was
+	obProgress  *ui.Signal[[2]int64] // how much of Soloist has downloaded, of how much
+	keep        secret.Store         // the listener's secrets, as the app started, or as a test sets them
+	live        bool                 // the library and the player are Spotify's, not the fake ones
+	accountOpen *ui.Signal[bool]     // the dropdown of the account row shows
+	naming      nameDialog           // the name of a playlist asked for
+	deleting    deleteDialog         // whether to delete a playlist, asked
+	liked       map[string]bool      // whether the listener likes each song asked about
+	asking      map[string]bool      // the songs asked about, whose answer is coming
+	want        []string             // the songs shown, to ask about
+	likesQueued bool                 // askLikes is scheduled
+	likedPage   paged                // the liked songs, as they load past their first page
+	likedRev    *ui.Signal[int]      // liked or likedPage changed
+	toast       *ui.Signal[string]   // a message to show once
 
 	home        music.Home
 	homeErr     string
 	homeLoading bool
 	homeAt      time.Time // when what the home page shows was asked for
 	mixes       mixes     // the playlists Spotify made for the listener, as seen
+	homeRev     *ui.Signal[int]
 
 	playlists map[string]*music.Playlist
 	loadingPl map[string]bool
 	plErr     map[string]string
+	plRev     *ui.Signal[int] // playlists, loadingPl or plErr changed
 	artists   map[string]*artistData
-	artistTab int // what an artist's page lists: artistHot, artistLatest or artistAlbums
+	artistTab *ui.Signal[int] // what an artist's page lists: artistHot, artistLatest or artistAlbums
 	albums    map[string]*albumData
 	// The albums the listener saved, as they load a page at a time.
 	savedAlbums     []music.AlbumProfile
 	savedAlbumsPage paged
-	trackList       ui.ListState
+	pageRev         *ui.Signal[int] // artists, albums, searches or the saved albums changed
+
 	// Where the page and the sidebar are scrolled, kept while Now Playing
 	// covers them, unbuilt.
-	pageScroll ui.ScrollState
-	navScroll  ui.ScrollState
-	scrolled   route // the page trackList and pageScroll are of
+	pageScroll     *ui.ScrollState
+	navScroll      *ui.ScrollState
+	pageBottomPad  *ui.Signal[float32] // extra bottom padding of the current scrollable page
+	scrolled       route               // the page pageScroll is of
+	settingsScroll *ui.ScrollState
 
-	mineCollapsed, savedCollapsed bool
+	mineCollapsed  *ui.Signal[bool]
+	savedCollapsed *ui.Signal[bool]
 
-	query     string
-	searchBox ui.Handle
+	query     *ui.Signal[string]
+	searchBox ui.Element
+	size      ui.Reader[ui.Size]    // the main window's, once its view is made
+	ctx       *ui.Context           // the window the view was made in: the main one, or the mini player's
 	searches  map[route]*searchData // the results of each search, by its page
 	searched  route                 // the search last shown, which the sidebar goes back to
 
-	nowPlaying  bool
-	npOpen      bool      // Now Playing as it last showed: open or not
-	npChangedAt time.Time // when it last opened or closed
-	npPane      int       // paneLyrics, paneQueue or paneStage
-	npPaneTop   float32   // how far the cover beside the pane starts below its top
-	lyricScroll ui.ScrollState
-	lyricGlide  lyricGlide
+	nowPlaying  *ui.Signal[bool]
+	npOpen      bool                // Now Playing as it last showed: open or not
+	npT         *ui.Signal[float32] // how far open Now Playing last showed, 0 to 1
+	npChangedAt time.Time           // when it last opened or closed
+	npPane      *ui.Signal[int]     // paneLyrics, paneQueue or paneStage
+	npPaneTop   float32             // how far the cover beside the pane starts below its top
+	lyricScroll *ui.ScrollState
 	lyricAt     int
 	lyricTrack  string
 	lyr         lyricsState     // the lyrics of the track playing
+	lyricsRev   *ui.Signal[int] // lyr changed
 	lyrAsking   map[string]bool // the tracks whose lyrics are being fetched
-	queueList   ui.ListState
-	queueAt     int // the row of the queue pane last scrolled to, -1 while it is hidden
+	queueAt     int             // the row of the queue pane last scrolled to, -1 while it is hidden
 
-	scrub      float64
-	scrubbing  bool
-	volume     float64
-	volumeOpen bool // the volume popover of the player bar shows
+	volume     *ui.Signal[float64]
+	volumeOpen *ui.Signal[bool] // the volume popover of the player bar shows
 	mutedFrom  float64
 
 	rowBars barState
 	// underTop and underBottom say whether the page has content under its
 	// bars, which show their scroll edges then.
-	underTop, underBottom bool
+	underTop, underBottom *ui.Signal[bool]
 	barScrub              scrubState
 	npScrub               scrubState
 	backdropCache         backdropCache // the backdrop of Now Playing, as last painted
@@ -159,13 +260,14 @@ type app struct {
 	mini       bool
 	stopClicks func() // stops the mini player's watch for clicks outside it
 	// miniFly is the mini player in the flyout of the menu bar icon, while
-	// it shows (macOS); miniScrub and miniList are its bar and its list,
-	// kept apart from Now Playing's, which shows in the same process.
+	// it shows (macOS); miniScrub is its bar, kept apart from Now
+	// Playing's, which shows in the same process.
 	miniFly   *mygo.Window
 	miniScrub scrubState
-	miniList  ui.ListState
 
 	settings    settings
+	settingsRev *ui.Signal[int]
+	updaterRev  *ui.Signal[int]
 	settingsWin *mygo.Window
 	updates     bool // the update plugin is used (useUpdater)
 	// inline, if set, runs what post is given, as a test does by hand where
@@ -173,28 +275,85 @@ type app struct {
 	inline func(fn func())
 }
 
-// post runs fn on the main thread and redraws both windows. Without a
-// window, as in tests, it drops fn.
+// newApp makes an app with its signals, on the fake library.
+func newApp() *app {
+	a := &app{
+		ps:             newPlayerState(),
+		pal:            appPalette,
+		route:          ui.NewSignal(route{}),
+		historyRev:     ui.NewSignal(0),
+		accountRev:     ui.NewSignal(0),
+		mineRev:        ui.NewSignal(0),
+		obView:         ui.NewSignal(obView{}),
+		obProgress:     ui.NewSignal([2]int64{}),
+		accountOpen:    ui.NewSignal(false),
+		likedRev:       ui.NewSignal(0),
+		toast:          ui.NewSignalFunc("", func(string, string) bool { return false }), // the same message shows again
+		homeRev:        ui.NewSignal(0),
+		playlists:      map[string]*music.Playlist{},
+		loadingPl:      map[string]bool{},
+		plErr:          map[string]string{},
+		plRev:          ui.NewSignal(0),
+		artists:        map[string]*artistData{},
+		artistTab:      ui.NewSignal(0),
+		albums:         map[string]*albumData{},
+		pageRev:        ui.NewSignal(0),
+		pageScroll:     ui.NewScrollState(),
+		navScroll:      ui.NewScrollState(),
+		pageBottomPad:  ui.NewSignal(float32(32)),
+		settingsScroll: ui.NewScrollState(),
+		mineCollapsed:  ui.NewSignal(false),
+		savedCollapsed: ui.NewSignal(false),
+		query:          ui.NewSignal(""),
+		searches:       map[route]*searchData{},
+		nowPlaying:     ui.NewSignal(false),
+		npT:            ui.NewSignal(float32(0)),
+		npPane:         ui.NewSignal(0),
+		lyricScroll:    ui.NewScrollState(),
+		lyricAt:        -1,
+		lyricsRev:      ui.NewSignal(0),
+		queueAt:        -1,
+		volume:         ui.NewSignal(0.8),
+		volumeOpen:     ui.NewSignal(false),
+		underTop:       ui.NewSignal(false),
+		underBottom:    ui.NewSignal(false),
+		settingsRev:    ui.NewSignal(0),
+		updaterRev:     ui.NewSignal(0),
+		// Spotify answers in M2 and M3: until then, made-up music.
+		lib: library.NewFake(),
+	}
+	a.ob.init()
+	a.naming.init()
+	a.deleting.init()
+	a.barScrub.init()
+	a.npScrub.init()
+	a.miniScrub.init()
+	a.npCoverState.init()
+	a.wallState.init()
+	return a
+}
+
+// post runs fn on the main thread, then shows what the player says. Without
+// a window, as in tests, it drops fn, unless inline runs it.
 func (a *app) post(fn func()) {
+	run := func() {
+		fn()
+		a.redraw()
+	}
 	if a.win == nil {
 		if a.inline != nil {
-			a.inline(fn)
+			a.inline(run)
 		}
 		return
 	}
-	a.win.Update(func() {
-		fn()
-		a.redraw()
-	})
+	a.win.Update(run)
 }
 
+// redraw shows what changed in the player and in the onboarding, kept
+// apart from signals, as it is: after what a goroutine posts.
 func (a *app) redraw() {
-	if a.win != nil {
-		a.win.Invalidate()
-	}
-	if a.notch != nil && a.notch.win != nil {
-		a.notch.win.Invalidate()
-	}
+	a.syncPlayer()
+	a.syncOnboarding()
 }
 
 // shotHook, when set, drives the app to check its design.
@@ -246,18 +405,7 @@ func Run() error {
 	if !mygo.App.RequestSingleInstanceLock() {
 		return nil
 	}
-	a := &app{
-		playlists: map[string]*music.Playlist{},
-		loadingPl: map[string]bool{},
-		plErr:     map[string]string{},
-		artists:   map[string]*artistData{},
-		albums:    map[string]*albumData{},
-		searches:  map[route]*searchData{},
-		lyricAt:   -1,
-		queueAt:   -1,
-		// Spotify answers in M2 and M3: until then, made-up music.
-		lib: library.NewFake(),
-	}
+	a := newApp()
 	a.useUpdater()
 	mygo.App.WhenReady(func() {
 		a.settings = loadSettings()
@@ -265,7 +413,7 @@ func Run() error {
 			mygo.App.SetLocale(a.settings.Language)
 		}
 		a.settings.applyAppearance()
-		a.npPane = a.lyricsPaneChosen()
+		a.npPane.Set(a.lyricsPaneChosen())
 		// Before the window: on Windows it lays out its content as it is
 		// made, and the view asks the player what plays.
 		a.art = newArtCache(a.post)
@@ -286,8 +434,8 @@ func Run() error {
 		a.pl.Changed = a.playbackChanged
 		// While Spotify limits the app's calls, until when.
 		a.pl.Explain = failed
-		a.volume = a.settings.Volume
-		a.pl.SetVolume(a.volume)
+		a.volume.Set(a.settings.Volume)
+		a.pl.SetVolume(a.settings.Volume)
 		a.win = mygo.NewWindow(mygo.WindowOptions{
 			Title:         mygo.App.Name(),
 			Width:         1180,
@@ -318,8 +466,7 @@ func Run() error {
 		// From the menu bar alone, the Dock icon shows while the window
 		// does.
 		a.syncDock()
-		// Shown again, it draws: what it shows may be asked about then.
-		a.win.OnShow(func() { a.syncDock(); a.redraw() })
+		a.win.OnShow(a.syncDock)
 		a.win.OnHide(a.syncDock)
 		// Shown or switched to the morning after, it shows the new day's.
 		a.win.OnFocus(a.freshenHome)
@@ -334,7 +481,7 @@ func Run() error {
 	})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		a.quitting = true
-		a.settings.Volume = a.volume
+		a.settings.Volume = a.volume.Peek()
 		a.settings.save()
 	})
 	// Windows leaves an icon in the notification area after its app until
@@ -354,7 +501,6 @@ func Run() error {
 		if a.settingsWin != nil {
 			a.settingsWin.SetTitle(locales.Settings())
 		}
-		a.redraw()
 	})
 	mygo.App.OnQuit(a.leaveSoloist)
 	mygo.App.OnWindowAllClosed(func() {})

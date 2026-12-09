@@ -23,12 +23,12 @@ func TestSoloistExpiryTold(t *testing.T) {
 	a.soloistVer = v
 	expires := v.Expires()
 	a.noteSoloistExpiry(expires.Add(-40 * 24 * time.Hour))
-	if a.toast != "" || a.ob.open {
-		t.Fatalf("said %q, opened %v, long before its expiry", a.toast, a.ob.open)
+	if a.toast.Peek() != "" || a.ob.open.Peek() {
+		t.Fatalf("said %q, opened %v, long before its expiry", a.toast.Peek(), a.ob.open.Peek())
 	}
 	a.noteSoloistExpiry(expires.Add(-3 * 24 * time.Hour))
-	if a.toast == "" || a.ob.open {
-		t.Fatalf("said %q, opened %v, three days before its expiry", a.toast, a.ob.open)
+	if a.toast.Peek() == "" || a.ob.open.Peek() {
+		t.Fatalf("said %q, opened %v, three days before its expiry", a.toast.Peek(), a.ob.open.Peek())
 	}
 }
 
@@ -46,8 +46,8 @@ func TestSoloistExpiredAsksToUpdate(t *testing.T) {
 	v := soloistBuild()
 	a.soloistVer = v
 	a.noteSoloistExpiry(v.Expires().Add(time.Minute))
-	if !a.ob.open || a.ob.step != stepSoloist {
-		t.Fatalf("opened %v at step %d", a.ob.open, a.ob.step)
+	if !a.ob.open.Peek() || a.ob.step != stepSoloist {
+		t.Fatalf("opened %v at step %d", a.ob.open.Peek(), a.ob.step)
 	}
 	if a.ob.binErr == "" {
 		t.Error("the step doesn't say why it opened")

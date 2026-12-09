@@ -44,7 +44,7 @@ func (a *app) setMenu() {
 		{Label: locales.MenuFile(), Submenu: []*mygo.MenuItem{
 			{Label: locales.MenuNewPlaylist(), Accelerator: "CmdOrCtrl+N", Click: run(func() {
 				a.showMain()
-				a.nowPlaying = false
+				a.nowPlaying.Set(false)
 				a.newPlaylist(nil)
 			})},
 		}},
@@ -69,7 +69,7 @@ func (a *app) setMenu() {
 			mygo.Separator(),
 			{Label: locales.MenuNowPlaying(), Accelerator: "CmdOrCtrl+L", Click: run(func() {
 				a.showMain()
-				a.nowPlaying = !a.nowPlaying && a.pl.Current() != nil
+				a.nowPlaying.Set(!a.nowPlaying.Peek() && a.pl.Current() != nil)
 			})},
 		}},
 		{Label: locales.MenuWindow(), Submenu: []*mygo.MenuItem{

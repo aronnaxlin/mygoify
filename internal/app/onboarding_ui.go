@@ -5,333 +5,403 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygoify/locales"
 )
 
+// obView is what the onboarding dialog shows of a.ob and the app: it is
+// made again as this changes, which syncOnboarding finds after each change
+// posted or clicked. What the fields hold are signals of their own, and
+// the download's progress too, which changes often.
+type obView struct {
+	step                   int
+	have                   struct{ app, login, bin, key bool }
+	paired, dirty, live    bool
+	profile                string
+	appErr, loginErr       string
+	binErr                 string
+	loginWaiting           bool
+	keyState               keyState
+	downloading, confirm   bool
+	clientID, soloist, dev string
+}
+
+// syncOnboarding sets what the onboarding dialog shows from a.ob.
+func (a *app) syncOnboarding() {
+	if a.obView == nil {
+		return
+	}
+	ob := &a.ob
+	cfg := a.settings.Spotify.withEnv()
+	v := obView{
+		step: ob.step, have: ob.have, paired: ob.paired, dirty: ob.dirty, live: a.live,
+		appErr: ob.appErr, loginErr: ob.loginErr, binErr: ob.binErr,
+		loginWaiting: ob.loginWaiting, keyState: ob.keyState,
+		downloading: ob.dl.busy, confirm: ob.dl.confirm,
+		clientID: cfg.ClientID, soloist: cfg.SoloistBin, dev: cfg.DeviceName,
+	}
+	if a.profile != nil {
+		v.profile = a.profile.Name
+	}
+	a.obView.Set(v)
+	a.obProgress.Set([2]int64{ob.dl.done, ob.dl.total})
+}
+
+// then is fn, and the dialog showing what it changed.
+func (a *app) then(fn func()) func() {
+	return func() {
+		fn()
+		a.syncOnboarding()
+	}
+}
+
 // onboardingDialog walks the listener through connecting Spotify: each
 // step shows what it has set up, and can be done again alone.
-func (a *app) onboardingDialog(c *ui.Context) {
+func (a *app) onboardingDialog() {
 	p := a.pal
 	ob := &a.ob
+	size := ui.Current().Size()
 	// Closed by Escape or a click outside: what was under way is dropped.
-	if ob.shown && !ob.open {
-		a.stopOnboarding()
-	}
-	ob.shown = ob.open
-	ui.DialogBase(c.Key("onboarding"), &ob.open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.35))
-		panel.Width(460).Padding(26, 26, 22, 26).Radius(22).Gap(4).
-			Background(p.bg).Border(1, p.hairline).Shadow(0, 24, 60, -12, ui.RGBA(0, 0, 0, 0.4)).
-			Transition(ui.ElementTransition{Animation: &ui.Snappy, Enter: &ui.Motion{Scale: 0.94}, Exit: &ui.Motion{Scale: 0.96}})
-		ui.Text(c, locales.OnboardingTitle()).FontSize(20).FontWeight(700)
-		ui.Text(c, locales.OnboardingSubtitle()).FontSize(13).TextColor(p.muted).Margin(0, 0, 10, 0)
+	ui.Watch(ob.open.Get, func(open, was bool) {
+		if was && !open {
+			a.stopOnboarding()
+		}
+		a.syncOnboarding()
+	})
+	ui.DialogBase(ob.open, func(backdrop, panel ui.Element) {
+		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.35)))
+		panel.Key("onboarding").Style(
+			style.Width(460), style.Padding(26, 26, 22, 26), style.Radius(22), style.Gap(4),
+			style.Background(p.bg), style.BorderWidth(1), style.BorderColor(p.hairline),
+			style.Shadow(style.BoxShadow{X: 0, Y: 24, Blur: 60, Spread: -12, Color: style.RGBA(0, 0, 0, 0.4)}),
+			dialogAnim,
+			style.Enter(style.Opacity(0), style.Scale(0.94)),
+			style.Exit(style.Opacity(0), style.Scale(0.96)),
+		)
+		ui.Text(locales.OnboardingTitle()).Style(style.FontSize(20), style.FontWeight(700))
+		ui.Text(locales.OnboardingSubtitle()).Style(style.FontSize(13), style.TextColor(p.muted), style.Margin(0, 0, 10, 0))
 		// In a window as short as the app allows, the steps scroll.
-		_, h := c.Size()
-		ui.Scroll(c).MaxHeight(max(h-230, 200)).Children(func() {
-			ui.Column(c).Dividers(1, p.hairline).Children(func() {
-				a.stepApp(c)
-				a.stepLogin(c)
-				a.stepSoloist(c)
-				a.stepKey(c)
-				a.stepPair(c)
+		ui.ScrollView().Style(style.MaxHeight(func() float32 { return max(size.Get().Height-230, 200) })).Children(func() {
+			ui.Column().Dividers(style.Rule{Width: 1, Color: p.hairline}).Children(func() {
+				a.stepApp()
+				a.stepLogin()
+				a.stepSoloist()
+				a.stepKey()
+				a.stepPair()
 			})
 		})
-		a.onboardingFoot(c)
+		ui.DynamicOn(a.obView.Get, func(obView) { a.onboardingFoot() })
 	})
 }
 
 // onboardStep is one step: its number, or a check once it is done, its
 // title and, as it is not the one open, what it has set up with a button
-// to do it again; as it is, its controls.
-func (a *app) onboardStep(c *ui.Context, i int, title, summary string, body func()) {
+// to do it again; as it is, its controls. It is made again as the dialog's
+// state changes, but for its fields, which keep what is typed.
+func (a *app) onboardStep(i int, title string, summary func() string, body func()) {
 	p := a.pal
-	ob := &a.ob
-	open, done := ob.step == i, a.done(i)
-	ui.Row(c.Key(title)).Gap(12).Padding(12, 0).AlignItems(ui.Start).Children(func() {
-		mark := ui.Box(c).Size(24, 24).Radius(12).Center().Background(p.press).Margin(1, 0, 0, 0)
-		if done {
-			mark.Background(p.accent)
-		}
-		mark.Children(func() {
-			if done {
-				ui.Icon(c, iconCheck).Size(13, 13).TextColor(p.onAccent)
-			} else {
-				ui.Text(c, strconv.Itoa(i+1)).FontSize(12).FontWeight(600).TextColor(p.muted)
-			}
-		})
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(4).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).MinHeight(26).Children(func() {
-				t := ui.Text(c, title).FontSize(14).FontWeight(600).Grow(1)
-				if !open && !done {
-					t.TextColor(p.muted)
+	type shown struct {
+		open, done bool
+		summary    string
+	}
+	st := ui.NewMemo(func() shown {
+		a.obView.Get()
+		return shown{a.ob.step == i, a.done(i), summary()}
+	})
+	ui.Row().Key(title).Style(style.Gap(12), style.Padding(12, 0), style.Align(style.Start)).Children(func() {
+		ui.Box().Style(
+			style.Width(24), style.Height(24), style.Radius(12), style.Align(style.Center), style.Justify(style.Center), style.Margin(1, 0, 0, 0),
+			style.Background(func() style.Color {
+				if st.Get().done {
+					return p.accent
 				}
-				if !open && done {
-					b := ui.ButtonBase(c.Key("redo")).Label(locales.ModifyStep(title)).Height(24).PaddingX(8).Radius(6).Center()
-					if b.Hovered() {
-						b.Background(p.hover)
-					}
-					b.Children(func() { ui.Text(c, locales.Modify()).FontSize(12.5).TextColor(p.muted) })
-					if b.Clicked() {
-						a.redo(i)
-					}
-				}
+				return p.press
+			}),
+		).Children(func() {
+			ui.Show(func() bool { return st.Get().done }, func() {
+				ui.Icon(iconCheck).Style(style.Width(13), style.Height(13), style.TextColor(p.onAccent))
+			}, func() {
+				ui.Text(strconv.Itoa(i+1)).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(p.muted))
 			})
-			if open {
-				body()
-			} else if done && summary != "" {
-				ui.Text(c, summary).FontSize(12.5).TextColor(p.muted).SingleLine().MinWidth(0)
-			}
+		})
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(4)).Children(func() {
+			ui.Row().Style(style.Align(style.Center), style.MinHeight(26)).Children(func() {
+				ui.Text(title).Style(style.FontSize(14), style.FontWeight(600), style.Grow(1), style.TextColor(func() style.Color {
+					if s := st.Get(); !s.open && !s.done {
+						return p.muted
+					}
+					return p.text
+				}))
+				ui.Show(func() bool { s := st.Get(); return !s.open && s.done }, func() {
+					b := ui.ButtonBase().Key("redo").Label(locales.ModifyStep(title)).Style(
+						style.Height(24), style.Padding(0, 8), style.Radius(6), style.Align(style.Center), style.Justify(style.Center),
+						style.Hover(style.Background(p.hover)),
+					)
+					b.Children(func() { ui.Text(locales.Modify()).Style(style.FontSize(12.5), style.TextColor(p.muted)) })
+					b.OnClick(a.then(func() { a.redo(i) }))
+				})
+			})
+			ui.Show(func() bool { return st.Get().open }, body, func() {
+				ui.Show(func() bool { s := st.Get(); return s.done && s.summary != "" }, func() {
+					ui.Text(func() string { return st.Get().summary }).Style(style.FontSize(12.5), style.TextColor(p.muted), style.SingleLine(true), style.MinWidth(0))
+				})
+			})
 		})
 	})
 }
 
 // note is a few lines of explanation under a step's title.
-func (a *app) note(c *ui.Context, s string) {
-	ui.Text(c, s).FontSize(12.5).TextColor(a.pal.muted).LineHeight(1.45)
+func (a *app) note(s string) {
+	ui.Text(s).Style(style.FontSize(12.5), style.TextColor(a.pal.muted), style.LineHeight(1.45))
 }
 
 // fieldLabel names a field.
-func (a *app) fieldLabel(c *ui.Context, s string) {
-	ui.Text(c, s).FontSize(12).FontWeight(500).TextColor(a.pal.muted).Margin(6, 0, 0, 0)
+func (a *app) fieldLabel(s string) {
+	ui.Text(s).Style(style.FontSize(12), style.FontWeight(500), style.TextColor(a.pal.muted), style.Margin(6, 0, 0, 0))
 }
 
 // problem says what went wrong, under what went wrong.
-func (a *app) problem(c *ui.Context, s string) {
-	if s != "" {
-		ui.Text(c, s).FontSize(12.5).TextColor(a.pal.danger).Margin(2, 0, 0, 0)
-	}
+func (a *app) problem(s func() string) {
+	ui.Show(func() bool { return s() != "" }, func() {
+		ui.Text(s).Style(style.FontSize(12.5), style.TextColor(a.pal.danger), style.Margin(2, 0, 0, 0))
+	})
 }
 
 // action is a button of a step: the one that goes on in the accent's
-// fill, the others beside it plain.
-func (a *app) action(c *ui.Context, key string, label string, main bool) ui.Element {
+// fill, the others beside it plain. A click does fn, and the dialog shows
+// what it changed.
+func (a *app) action(key string, label string, main bool, fn func()) ui.Element {
 	p := a.pal
+	bg, fg := p.subtle, p.text
 	if main {
-		return pillButton(c.Key(key), nil, label, p.accent, p.onAccent).Height(32)
+		bg, fg = p.accent, p.onAccent
 	}
-	return pillButton(c.Key(key), nil, label, p.hover.Over(p.bg), p.text).Height(32)
+	return pillButton(nil, label, bg, fg).Key(key).Style(style.Height(32)).OnClick(a.then(fn))
 }
 
 // off dims a button that can't be pressed yet.
-func off(b ui.Element, disabled bool) ui.Element {
-	if disabled {
-		b.Disabled(true).Opacity(0.5)
-	}
-	return b
-}
-
-func (a *app) stepApp(c *ui.Context) {
-	ob := &a.ob
-	id := a.settings.Spotify.withEnv().ClientID
-	if len(id) > 8 {
-		id = id[:8] + "…"
-	}
-	a.onboardStep(c, stepApp, locales.StepAppTitle(), "Client ID "+id, func() {
-		a.note(c, locales.StepAppNote())
-		row := ui.Row(c).Margin(4, 0, 2, 0)
-		row.Children(func() {
-			if a.action(c, "dashboard", locales.OpenDeveloperDashboard(), false).Clicked() {
-				openURL(developerDashboardURL)
-			}
-		})
-		a.fieldLabel(c, "Client ID")
-		in := ui.TextInput(c.Key("client-id"), &ob.clientID).Placeholder(locales.ClientIDPlaceholder()).Label(locales.FillClientID()).FontSize(13)
-		a.fieldLabel(c, locales.RedirectURI())
-		redirect := ui.TextInput(c.Key("redirect"), &ob.redirect).Label(locales.FillRedirectURI()).FontSize(13)
-		a.problem(c, ob.appErr)
-		ui.Row(c).Justify(ui.End).Margin(8, 0, 0, 0).Children(func() {
-			save := off(a.action(c, "save-app", locales.Save(), true), strings.TrimSpace(ob.clientID) == "")
-			if save.Clicked() || in.Submitted() || redirect.Submitted() {
-				a.saveApp()
-			}
-		})
-	})
-}
-
-func (a *app) stepLogin(c *ui.Context) {
-	p := a.pal
-	ob := &a.ob
-	summary := locales.LoggedIn()
-	if a.live && a.profile != nil {
-		summary = locales.LoggedInAs(a.profile.Name)
-	}
-	a.onboardStep(c, stepLogin, locales.StepLoginTitle(), summary, func() {
-		a.note(c, locales.StepLoginNote())
-		if ob.loginWaiting {
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Margin(6, 0, 0, 0).Children(func() {
-				ui.Spinner(c).FontSize(16)
-				ui.Text(c, locales.CompleteLoginInBrowser()).FontSize(13).TextColor(p.muted).Grow(1)
-				if a.action(c, "cancel-login", locales.Cancel(), false).Clicked() {
-					a.cancelLogin()
-				}
-			})
-			return
+func off(b ui.Element, disabled func() bool) ui.Element {
+	return b.Disabled(disabled).Style(ui.LiveOpacity(func() float32 {
+		if disabled() {
+			return 0.5
 		}
-		a.problem(c, ob.loginErr)
-		ui.Row(c).Margin(6, 0, 0, 0).Children(func() {
-			login := off(pillButton(c.Key("log-in"), iconUser, locales.LoginInBrowser(), p.accent, p.onAccent).Height(32), !ob.have.app)
-			if login.Clicked() {
-				a.startLogin()
-			}
+		return 1
+	}))
+}
+
+// obField is a field of a step, kept in v, which submit is called on as
+// Enter is pressed in it.
+func (a *app) obField(key, label string, v *ui.Signal[string], password bool, placeholder string, submit func()) {
+	in := ui.TextInput(v).Placeholder(placeholder)
+	if password {
+		in.Password(true)
+	}
+	in.OnSubmit(a.then(submit)).Key(key).Label(label).Style(style.FontSize(13))
+}
+
+func (a *app) stepApp() {
+	ob := &a.ob
+	a.onboardStep(stepApp, locales.StepAppTitle(), func() string {
+		id := a.obView.Get().clientID
+		if len(id) > 8 {
+			id = id[:8] + "…"
+		}
+		return "Client ID " + id
+	}, func() {
+		a.note(locales.StepAppNote())
+		ui.Row().Style(style.Margin(4, 0, 2, 0)).Children(func() {
+			a.action("dashboard", locales.OpenDeveloperDashboard(), false, func() { openURL(developerDashboardURL) })
+		})
+		a.fieldLabel("Client ID")
+		a.obField("client-id", locales.FillClientID(), ob.clientID, false, locales.ClientIDPlaceholder(), a.saveApp)
+		a.fieldLabel(locales.RedirectURI())
+		a.obField("redirect", locales.FillRedirectURI(), ob.redirect, false, "", a.saveApp)
+		a.problem(func() string { return a.obView.Get().appErr })
+		ui.Row().Style(style.Justify(style.End), style.Margin(8, 0, 0, 0)).Children(func() {
+			off(a.action("save-app", locales.Save(), true, a.saveApp), func() bool { return strings.TrimSpace(ob.clientID.Get()) == "" })
 		})
 	})
 }
 
-func (a *app) stepSoloist(c *ui.Context) {
+func (a *app) stepLogin() {
 	p := a.pal
-	ob := &a.ob
-	dl := &ob.dl
-	a.onboardStep(c, stepSoloist, locales.StepSoloistTitle(), a.settings.Spotify.withEnv().SoloistBin, func() {
-		a.note(c, locales.StepSoloistNote())
-		a.problem(c, ob.binErr)
+	a.onboardStep(stepLogin, locales.StepLoginTitle(), func() string {
+		if v := a.obView.Get(); v.live && v.profile != "" {
+			return locales.LoggedInAs(v.profile)
+		}
+		return locales.LoggedIn()
+	}, func() {
+		a.note(locales.StepLoginNote())
+		ui.Show(func() bool { return a.obView.Get().loginWaiting }, func() {
+			ui.Row().Style(style.Gap(10), style.Align(style.Center), style.Margin(6, 0, 0, 0)).Children(func() {
+				ui.Spinner().Style(style.FontSize(16))
+				ui.Text(locales.CompleteLoginInBrowser()).Style(style.FontSize(13), style.TextColor(p.muted), style.Grow(1))
+				a.action("cancel-login", locales.Cancel(), false, a.cancelLogin)
+			})
+		}, func() {
+			a.problem(func() string { return a.obView.Get().loginErr })
+			ui.Row().Style(style.Margin(6, 0, 0, 0)).Children(func() {
+				off(pillButton(iconUser, locales.LoginInBrowser(), p.accent, p.onAccent).Key("log-in").Style(style.Height(32)).OnClick(a.then(a.startLogin)),
+					func() bool { return !a.obView.Get().have.app })
+			})
+		})
+	})
+}
+
+func (a *app) stepSoloist() {
+	p := a.pal
+	dl := &a.ob.dl
+	a.onboardStep(stepSoloist, locales.StepSoloistTitle(), func() string { return a.obView.Get().soloist }, func() {
+		a.note(locales.StepSoloistNote())
+		a.problem(func() string { return a.obView.Get().binErr })
 		file := soloistArchive()
-		switch {
-		case dl.busy:
-			a.downloadProgress(c)
-			return
-		case dl.confirm:
-			a.note(c, locales.DownloadSoloistConfirm(file))
-			ui.Row(c).Gap(10).Justify(ui.End).Margin(6, 0, 0, 0).Children(func() {
-				if a.action(c, "download-no", locales.Cancel(), false).Clicked() {
-					dl.confirm = false
+		type mode struct{ busy, confirm bool }
+		m := ui.NewMemo(func() mode { v := a.obView.Get(); return mode{v.downloading, v.confirm} })
+		ui.DynamicOn(m.Get, func(m mode) {
+			switch {
+			case m.busy:
+				a.downloadProgress()
+				return
+			case m.confirm:
+				a.note(locales.DownloadSoloistConfirm(file))
+				ui.Row().Style(style.Gap(10), style.Justify(style.End), style.Margin(6, 0, 0, 0)).Children(func() {
+					a.action("download-no", locales.Cancel(), false, func() { dl.confirm = false })
+					a.action("download-yes", locales.Download(), true, a.startDownload)
+				})
+				return
+			}
+			ui.Row().Style(style.Gap(10), style.Wrap(true), style.Margin(6, 0, 0, 0)).Children(func() {
+				if file != "" {
+					a.action("download", locales.DownloadSoloist(), true, a.askDownload)
 				}
-				if a.action(c, "download-yes", locales.Download(), true).Clicked() {
-					a.startDownload()
-				}
+				a.action("choose", locales.ChooseDownloadedFile(), false, a.pickSoloist)
 			})
-			return
-		}
-		ui.Row(c).Gap(10).Wrap().Margin(6, 0, 0, 0).Children(func() {
-			if file != "" && a.action(c, "download", locales.DownloadSoloist(), true).Clicked() {
-				a.askDownload()
-			}
-			if a.action(c, "choose", locales.ChooseDownloadedFile(), false).Clicked() {
-				a.pickSoloist()
-			}
-		})
-		// For a browser to download it, or to see Spotify's own page.
-		ui.Row(c).Gap(14).Margin(2, 0, 0, 0).Children(func() {
-			link := func(key, label, url string) {
-				b := ui.ButtonBase(c.Key(key)).Label(label).Height(24).PaddingX(6).Radius(6).Center()
-				if b.Hovered() {
-					b.Background(p.hover)
+			// For a browser to download it, or to see Spotify's own page.
+			ui.Row().Style(style.Gap(14), style.Margin(2, 0, 0, 0)).Children(func() {
+				link := func(key, label, url string) {
+					b := ui.ButtonBase().Key(key).Label(label).Style(
+						style.Height(24), style.Padding(0, 6), style.Radius(6), style.Align(style.Center), style.Justify(style.Center),
+						style.Hover(style.Background(p.hover)),
+					)
+					b.Children(func() { ui.Text(label).Style(style.FontSize(12.5), style.TextColor(p.muted)) })
+					b.OnClick(func() { openURL(url) })
 				}
-				b.Children(func() { ui.Text(c, label).FontSize(12.5).TextColor(p.muted) })
-				if b.Clicked() {
-					openURL(url)
+				if file != "" {
+					link("browser", locales.DownloadInBrowser(), soloistCDN+file)
 				}
-			}
-			if file != "" {
-				link("browser", locales.DownloadInBrowser(), soloistCDN+file)
-			}
-			link("official", locales.OfficialDownloadPage(), soloistDownloadsURL)
+				link("official", locales.OfficialDownloadPage(), soloistDownloadsURL)
+			})
 		})
 	})
 }
 
 // downloadProgress shows how much of Soloist has come, with a way to give
 // up, in the accent's fill.
-func (a *app) downloadProgress(c *ui.Context) {
+func (a *app) downloadProgress() {
 	p := a.pal
-	dl := &a.ob.dl
-	frac, label := float32(0), locales.PreparingDownload()
-	if dl.total > 0 {
-		frac = min(float32(dl.done)/float32(dl.total), 1)
-		label = fmt.Sprintf("%.1f / %.1f MB", float64(dl.done)/1e6, float64(dl.total)/1e6)
-	} else if dl.done > 0 {
-		label = fmt.Sprintf("%.1f MB", float64(dl.done)/1e6)
+	frac := func() float32 {
+		if pr := a.obProgress.Get(); pr[1] > 0 {
+			return min(float32(pr[0])/float32(pr[1]), 1)
+		}
+		return 0
 	}
-	ui.Row(c).Gap(10).AlignItems(ui.Center).Margin(6, 0, 0, 0).Children(func() {
-		ui.Column(c).Grow(1).Gap(6).Children(func() {
-			ui.Box(c).Height(6).Radius(3).Draw(func(pt *ui.Painter, r ui.Rect) {
-				pt.Fill(r, p.press, 3)
-				if frac > 0 {
-					pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * frac, H: r.H}, p.accent, 3)
+	ui.Row().Style(style.Gap(10), style.Align(style.Center), style.Margin(6, 0, 0, 0)).Children(func() {
+		ui.Column().Style(style.Grow(1), style.Gap(6)).Children(func() {
+			bar := ui.Box().Style(style.Height(6), style.Radius(3))
+			ui.Effect(func() {
+				frac()
+				bar.Repaint()
+			})
+			bar.Draw(func(pt *ui.Painter, r ui.Rect) {
+				pt.Fill(r, pt.Theme().Resolve(p.press), 3)
+				if f := ui.Untrack(frac); f > 0 {
+					pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * f, H: r.H}, pt.Theme().Resolve(p.accent), 3)
 				}
 			})
-			ui.Text(c, label).FontSize(12).TextColor(p.muted)
-		})
-		if a.action(c, "cancel-download", locales.Cancel(), false).Clicked() {
-			a.cancelDownload()
-		}
-	})
-}
-
-func (a *app) stepKey(c *ui.Context) {
-	p := a.pal
-	ob := &a.ob
-	summary := locales.KeySaved()
-	switch ob.keyState {
-	case keyValid:
-		summary = locales.KeyValidSaved()
-	case keyUnverified:
-		summary = locales.KeyUnverifiedSaved()
-	}
-	a.onboardStep(c, stepKey, locales.StepKeyTitle(), summary, func() {
-		a.note(c, locales.StepKeyNote())
-		ui.Row(c).Margin(4, 0, 0, 0).Children(func() {
-			if a.action(c, "key-page", locales.OpenKeyPage(), false).Clicked() {
-				openURL(soloistKeyURL)
-			}
-		})
-		in := ui.TextInput(c.Key("api-key"), &ob.key).Password().Placeholder("API key").Label(locales.FillAPIKey()).FontSize(13).Margin(4, 0, 0, 0)
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Margin(6, 0, 0, 0).Children(func() {
-			switch ob.keyState {
-			case keyChecking:
-				ui.Spinner(c).FontSize(16)
-				ui.Text(c, locales.VerifyingMaxWait()).FontSize(13).TextColor(p.muted).Grow(1)
-				if a.action(c, "cancel-key", locales.Cancel(), false).Clicked() {
-					a.cancelKey()
+			ui.Text(func() string {
+				pr := a.obProgress.Get()
+				switch {
+				case pr[1] > 0:
+					return fmt.Sprintf("%.1f / %.1f MB", float64(pr[0])/1e6, float64(pr[1])/1e6)
+				case pr[0] > 0:
+					return fmt.Sprintf("%.1f MB", float64(pr[0])/1e6)
 				}
-			case keyInvalid:
-				ui.Text(c, locales.KeyInvalid()).FontSize(13).TextColor(p.danger)
-			case keyFailed:
-				ui.Text(c, locales.KeyFailed()).FontSize(13).TextColor(p.danger)
-			case keyValid:
-				ui.Text(c, locales.KeyValid()).FontSize(13).TextColor(p.muted)
-			case keyUnverified:
-				ui.Text(c, locales.KeyUnverifiedSaved()).FontSize(13).TextColor(p.muted)
-			}
-			if ob.keyState != keyChecking {
-				ui.Box(c).Grow(1)
-			}
-			if ob.keyState == keyChecking {
-				return
-			}
-			wait := strings.TrimSpace(ob.key) == "" || !ob.have.bin
-			verify := off(a.action(c, "verify", locales.Verify(), true), wait)
-			if verify.Clicked() || in.Submitted() {
-				a.submitKey()
-			}
+				return locales.PreparingDownload()
+			}).Style(style.FontSize(12), style.TextColor(p.muted))
+		})
+		a.action("cancel-download", locales.Cancel(), false, a.cancelDownload)
+	})
+}
+
+func (a *app) stepKey() {
+	p := a.pal
+	ob := &a.ob
+	a.onboardStep(stepKey, locales.StepKeyTitle(), func() string {
+		switch a.obView.Get().keyState {
+		case keyValid:
+			return locales.KeyValidSaved()
+		case keyUnverified:
+			return locales.KeyUnverifiedSaved()
+		}
+		return locales.KeySaved()
+	}, func() {
+		a.note(locales.StepKeyNote())
+		ui.Row().Style(style.Margin(4, 0, 0, 0)).Children(func() {
+			a.action("key-page", locales.OpenKeyPage(), false, func() { openURL(soloistKeyURL) })
+		})
+		ui.Box().Style(style.Margin(4, 0, 0, 0)).Children(func() {
+			a.obField("api-key", locales.FillAPIKey(), ob.key, true, "API key", a.submitKey)
+		})
+		ks := ui.NewMemo(func() keyState { return a.obView.Get().keyState })
+		ui.DynamicOn(ks.Get, func(k keyState) {
+			ui.Row().Style(style.Gap(10), style.Align(style.Center), style.Margin(6, 0, 0, 0)).Children(func() {
+				switch k {
+				case keyChecking:
+					ui.Spinner().Style(style.FontSize(16))
+					ui.Text(locales.VerifyingMaxWait()).Style(style.FontSize(13), style.TextColor(p.muted), style.Grow(1))
+					a.action("cancel-key", locales.Cancel(), false, a.cancelKey)
+					return
+				case keyInvalid:
+					ui.Text(locales.KeyInvalid()).Style(style.FontSize(13), style.TextColor(p.danger))
+				case keyFailed:
+					ui.Text(locales.KeyFailed()).Style(style.FontSize(13), style.TextColor(p.danger))
+				case keyValid:
+					ui.Text(locales.KeyValid()).Style(style.FontSize(13), style.TextColor(p.muted))
+				case keyUnverified:
+					ui.Text(locales.KeyUnverifiedSaved()).Style(style.FontSize(13), style.TextColor(p.muted))
+				}
+				ui.Box().Style(style.Grow(1))
+				off(a.action("verify", locales.Verify(), true, a.submitKey), func() bool {
+					return strings.TrimSpace(ob.key.Get()) == "" || !a.obView.Get().have.bin
+				})
+			})
 		})
 	})
 }
 
-func (a *app) stepPair(c *ui.Context) {
+func (a *app) stepPair() {
 	p := a.pal
-	ob := &a.ob
-	a.onboardStep(c, stepPair, locales.StepPairTitle(), locales.SoloistLoggedIn(), func() {
-		if !ob.have.bin || !ob.have.key {
-			a.note(c, locales.CompletePriorSteps())
-			return
-		}
-		a.note(c, locales.PairInstructions(a.settings.Spotify.withEnv().DeviceName))
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Margin(6, 0, 0, 0).Children(func() {
-			ui.Spinner(c).FontSize(16)
-			ui.Text(c, locales.WaitingForSoloistLogin()).FontSize(13).TextColor(p.muted).Grow(1)
-			if a.action(c, "redo-key", locales.RedoKey(), false).Clicked() {
-				a.redo(stepKey)
-			}
+	a.onboardStep(stepPair, locales.StepPairTitle(), locales.SoloistLoggedIn, func() {
+		ready := ui.NewMemo(func() bool { h := a.obView.Get().have; return h.bin && h.key })
+		ui.Show(ready.Get, func() {
+			a.note(locales.PairInstructions(a.obView.Peek().dev))
+			ui.Row().Style(style.Gap(10), style.Align(style.Center), style.Margin(6, 0, 0, 0)).Children(func() {
+				ui.Spinner().Style(style.FontSize(16))
+				ui.Text(locales.WaitingForSoloistLogin()).Style(style.FontSize(13), style.TextColor(p.muted), style.Grow(1))
+				a.action("redo-key", locales.RedoKey(), false, func() { a.redo(stepKey) })
+			})
+			ui.Text(locales.PairKeyMayBeWrong()).Style(style.FontSize(12), style.TextColor(p.faint))
+		}, func() {
+			a.note(locales.CompletePriorSteps())
 		})
-		ui.Text(c, locales.PairKeyMayBeWrong()).FontSize(12).TextColor(p.faint)
 	})
 }
 
 // onboardingFoot closes the dialog, or starts the app again to play
 // through what was set up.
-func (a *app) onboardingFoot(c *ui.Context) {
+func (a *app) onboardingFoot() {
 	p := a.pal
 	note := ""
 	switch {
@@ -340,26 +410,20 @@ func (a *app) onboardingFoot(c *ui.Context) {
 	case !a.live:
 		note = locales.SampleMusicBeforeConnected()
 	}
-	ui.Row(c).Gap(10).AlignItems(ui.Center).Margin(12, 0, 0, 0).Children(func() {
-		ui.Text(c, note).FontSize(12).TextColor(p.faint).Grow(1).Shrink(1)
+	ui.Row().Style(style.Gap(10), style.Align(style.Center), style.Margin(12, 0, 0, 0)).Children(func() {
+		ui.Text(note).Style(style.FontSize(12), style.TextColor(p.faint), style.Grow(1), style.Shrink(1))
 		switch {
 		case a.restartNeeded():
-			if a.action(c, "later", locales.Later(), false).Clicked() {
-				a.closeOnboarding()
-			}
-			if a.action(c, "restart", locales.Restart(), true).Clicked() {
+			a.action("later", locales.Later(), false, a.closeOnboarding)
+			a.action("restart", locales.Restart(), true, func() {
 				// The app comes back at once: Soloist plays on.
 				a.relaunching = true
 				relaunch()
-			}
+			})
 		case a.complete():
-			if a.action(c, "done", locales.Done(), true).Clicked() {
-				a.closeOnboarding()
-			}
+			a.action("done", locales.Done(), true, a.closeOnboarding)
 		default:
-			if a.action(c, "dismiss", locales.Dismiss(), false).Clicked() {
-				a.dismiss()
-			}
+			a.action("dismiss", locales.Dismiss(), false, a.dismiss)
 		}
 	})
 }

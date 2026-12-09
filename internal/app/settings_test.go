@@ -96,10 +96,10 @@ func TestSettingsLanguage(t *testing.T) {
 	if !ok {
 		t.Fatal("expected to find 言語を選択")
 	}
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 	// Click the first item in the popup (システムに従う) directly by position:
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H+20)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H + 20})
 	tt.Frame()
 
 	if a.settings.Language != "" {

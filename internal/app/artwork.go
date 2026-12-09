@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	_ "golang.org/x/image/webp"
 
@@ -27,7 +28,7 @@ import (
 type artwork struct {
 	bmp      *ui.Bitmap
 	backdrop *ui.Bitmap
-	tint     ui.Color // the cover's most vivid color
+	tint     style.Color // the cover's most vivid color
 	failed   bool
 	used     time.Time // when it was last asked for
 }
@@ -37,7 +38,10 @@ type artwork struct {
 // data, which takes a fraction of the pixels. Its methods run on the main
 // thread; post runs a function there.
 type artCache struct {
-	art   map[string]*artwork
+	art map[string]*artwork
+	// sigs tell the views waiting on a cover still loading that it came,
+	// by its key, until it does.
+	sigs  map[string]*ui.Signal[*artwork]
 	busy  map[string]bool
 	sem   chan struct{}
 	post  func(func())
@@ -51,7 +55,7 @@ type artCache struct {
 const artKeep = 5 * time.Minute
 
 func newArtCache(post func(func())) *artCache {
-	return &artCache{art: map[string]*artwork{}, busy: map[string]bool{}, sem: make(chan struct{}, 8), post: post, now: time.Now, swept: time.Now()}
+	return &artCache{art: map[string]*artwork{}, sigs: map[string]*ui.Signal[*artwork]{}, busy: map[string]bool{}, sem: make(chan struct{}, 8), post: post, now: time.Now, swept: time.Now()}
 }
 
 // sweep drops the covers not asked for in artKeep before the last one
@@ -67,6 +71,33 @@ func (c *artCache) sweep(now time.Time) {
 		if c.asked.Sub(a.used) > artKeep {
 			delete(c.art, key)
 		}
+	}
+}
+
+// watch returns the cover at url, or nil while it loads, as get does; read
+// in a binding, it runs that again once the cover comes.
+func (c *artCache) watch(url string, backdrop bool) *artwork {
+	if a := c.get(url, backdrop); a != nil || url == "" {
+		return a
+	}
+	key := url
+	if backdrop {
+		key += "#backdrop"
+	}
+	sig := c.sigs[key]
+	if sig == nil {
+		sig = ui.NewSignal[*artwork](nil)
+		c.sigs[key] = sig
+	}
+	return sig.Get()
+}
+
+// put keeps a cover that came, and tells those watching for it.
+func (c *artCache) put(key string, a *artwork) {
+	c.art[key] = a
+	if sig := c.sigs[key]; sig != nil {
+		delete(c.sigs, key)
+		sig.Set(a)
 	}
 }
 
@@ -95,7 +126,7 @@ func (c *artCache) get(url string, backdrop bool) *artwork {
 		bmp, img, err := loadArt(url)
 		<-c.sem
 		var blurred *image.RGBA
-		var tint ui.Color
+		var tint style.Color
 		if err == nil {
 			tint = dominantColor(img)
 			if backdrop {
@@ -105,14 +136,14 @@ func (c *artCache) get(url string, backdrop bool) *artwork {
 		c.post(func() {
 			delete(c.busy, key)
 			if err != nil {
-				c.art[key] = &artwork{failed: true, used: c.now()}
+				c.put(key, &artwork{failed: true, used: c.now()})
 				return
 			}
 			a := &artwork{bmp: bmp, tint: tint, used: c.now()}
 			if blurred != nil {
 				a.backdrop = ui.NewBitmap(blurred)
 			}
-			c.art[key] = a
+			c.put(key, a)
 			// Shown by the frame post draws, the cover drops its pixels,
 			// which its data decodes again if they are needed.
 			time.AfterFunc(artRelease, func() { mygo.RunOnMain(bmp.ReleasePixels) })
@@ -314,7 +345,7 @@ func shrink(img image.Image, n int) *image.RGBA {
 
 // dominantColor returns the most vivid color that covers much of img: the
 // hue that its saturated pixels share most, at their mean.
-func dominantColor(img image.Image) ui.Color {
+func dominantColor(img image.Image) style.Color {
 	small := shrink(img, 24)
 	const buckets = 18
 	var weight [buckets]float64
@@ -340,10 +371,10 @@ func dominantColor(img image.Image) ui.Color {
 	}
 	if weight[best] < 2 {
 		n := float64(len(small.Pix) / 4)
-		return ui.RGB(uint8(gray[0]/n*255), uint8(gray[1]/n*255), uint8(gray[2]/n*255))
+		return style.RGB(uint8(gray[0]/n*255), uint8(gray[1]/n*255), uint8(gray[2]/n*255))
 	}
 	w := weight[best]
-	return ui.RGB(uint8(sum[best][0]/w*255), uint8(sum[best][1]/w*255), uint8(sum[best][2]/w*255))
+	return style.RGB(uint8(sum[best][0]/w*255), uint8(sum[best][1]/w*255), uint8(sum[best][2]/w*255))
 }
 
 func hsv(r, g, b float64) (h, s, v float64) {

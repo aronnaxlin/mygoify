@@ -41,11 +41,10 @@ func (a *app) noteSoloistExpiry(now time.Time) {
 		// what is left to do.
 		a.look()
 		a.ob.binErr = locales.SoloistExpired(dateText(v.Expires()))
-		a.ob.open = true
+		a.ob.open.Set(true)
 		a.goTo(stepSoloist)
-		a.redraw()
 	case v.Expiring(now):
-		a.toast = locales.SoloistExpiringSoon(dateText(v.Expires()))
+		a.toast.Set(locales.SoloistExpiringSoon(dateText(v.Expires())))
 	}
 }
 

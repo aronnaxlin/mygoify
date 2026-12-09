@@ -50,6 +50,7 @@ func recordingApp() (*app, *recorder) {
 	a.settings = defaultSettings()
 	rec := &recorder{Fake: playback.NewFake()}
 	a.pl = playback.New(func(func()) {}, rec)
+	a.pl.Changed = a.syncPlayer
 	return a, rec
 }
 
@@ -71,7 +72,7 @@ func TestSongMenuStartsRadio(t *testing.T) {
 	tr := music.Track{ID: "75IO", Name: "KISS", Artists: []music.Artist{{ID: "ar", Name: "CRCK/LCKS"}}, Duration: 219000}
 	a.pl.Cue([]music.Track{tr})
 	a.setLyrics(nil)
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -93,7 +94,7 @@ func TestArtistPageStartsRadio(t *testing.T) {
 		Artist: music.Artist{ID: "ar", Name: "CRCK/LCKS"},
 		Songs:  []music.Track{{ID: "1", Name: "KISS", Duration: 219000}},
 	}}
-	a.route = route{page: pageArtist, id: "ar"}
+	a.route.Set(route{page: pageArtist, id: "ar"})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 

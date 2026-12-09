@@ -2,6 +2,7 @@ package app
 
 import (
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
@@ -13,8 +14,8 @@ import (
 var copyText = func(text string) error { return mygo.Clipboard.Write(transfer.TextData(text)) }
 
 // songMenu is three dots that open the menu of tr.
-func (a *app) songMenu(c *ui.Context, tr *music.Track, size float32, color ui.Color) ui.Element {
-	b := iconButton(c, iconMore, size, color, locales.More())
+func (a *app) songMenu(tr *music.Track, size float32, color s.Color) ui.Element {
+	b := iconButton(iconMore, size, color, locales.More())
 	b.Menu(a.songItems(tr, ""))
 	return b
 }
@@ -27,33 +28,21 @@ func (a *app) songMenu(c *ui.Context, tr *music.Track, size float32, color ui.Co
 // pid, the playlist it is listed in, if set.
 func (a *app) songItems(tr *music.Track, pid string) func(m *ui.Menu) {
 	return func(m *ui.Menu) {
-		if m.Item(locales.AddToQueue()).Chosen() {
-			a.addToQueue(tr)
-		}
-		if m.Item(locales.StartRadio()).Chosen() {
-			a.startRadio(tr.URI(), tr)
-		}
+		m.Item(locales.AddToQueue()).OnClick(func() { a.addToQueue(tr) })
+		m.Item(locales.StartRadio()).OnClick(func() { a.startRadio(tr.URI(), tr) })
 		m.Separator()
 		if a.profile != nil {
 			label := locales.Like()
 			if a.isLiked(tr) {
 				label = locales.Unlike()
 			}
-			if m.Item(label).Chosen() {
-				a.toggleLike(tr)
-			}
+			m.Item(label).OnClick(func() { a.toggleLike(tr) })
 			m.Separator()
 		}
-		if m.Item(locales.CopySongTitle()).Chosen() {
-			copyText(tr.Name)
-		}
-		if m.Item(locales.CopyTitleAndArtist()).Chosen() {
-			copyText(tr.Name + " - " + tr.ArtistNames())
-		}
+		m.Item(locales.CopySongTitle()).OnClick(func() { copyText(tr.Name) })
+		m.Item(locales.CopyTitleAndArtist()).OnClick(func() { copyText(tr.Name + " - " + tr.ArtistNames()) })
 		m.Separator()
-		if m.Item(locales.CopyLink()).Chosen() {
-			copyText(tr.URL())
-		}
+		m.Item(locales.CopyLink()).OnClick(func() { copyText(tr.URL()) })
 		// Its artists' and album's pages, those Spotify has.
 		linked := tr.Album.ID != ""
 		for _, ar := range tr.Artists {
@@ -63,12 +52,14 @@ func (a *app) songItems(tr *music.Track, pid string) func(m *ui.Menu) {
 			m.Separator()
 		}
 		for _, ar := range tr.Artists {
-			if ar.ID != "" && m.Item(locales.ViewArtist(ar.Name)).Chosen() {
-				a.openArtist(ar.ID)
+			if ar.ID != "" {
+				m.Item(locales.ViewArtist(ar.Name)).OnClick(func() { a.openArtist(ar.ID) })
 			}
 		}
-		if tr.Album.ID != "" && m.Item(locales.ViewAlbum(tr.Album.Name)).Chosen() {
-			a.openPage(route{page: pageAlbum, id: tr.Album.ID})
+		if tr.Album.ID != "" {
+			m.Item(locales.ViewAlbum(tr.Album.Name)).OnClick(func() {
+				a.openPage(route{page: pageAlbum, id: tr.Album.ID})
+			})
 		}
 		a.playlistItems(m, tr, pid)
 	}
@@ -78,9 +69,9 @@ func (a *app) songItems(tr *music.Track, pid string) func(m *ui.Menu) {
 func (a *app) addToQueue(tr *music.Track) {
 	a.pl.AddToQueue(*tr, func(err error) {
 		if err != nil {
-			a.toast = locales.AddToQueueFailed()
+			a.toast.Set(locales.AddToQueueFailed())
 		} else {
-			a.toast = locales.AddedToQueue()
+			a.toast.Set(locales.AddedToQueue())
 		}
 	})
 }
