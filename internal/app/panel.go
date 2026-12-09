@@ -113,6 +113,9 @@ func RunPanel() error {
 		})
 		a.pl.Follow()
 		go func() {
+			if !a.live {
+				return
+			}
 			prof, _ := a.lib.Me()
 			a.post(func() {
 				a.profile = prof

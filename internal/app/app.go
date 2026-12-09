@@ -213,6 +213,7 @@ type app struct {
 
 	query     *ui.Signal[string]
 	searchBox ui.Element
+	signedOut bool                  // nobody is signed in, as boot or signing out found: the pages say so
 	size      ui.Reader[ui.Size]    // the main window's, once its view is made
 	ctx       *ui.Context           // the window the view was made in: the main one, or the mini player's
 	searches  map[route]*searchData // the results of each search, by its page

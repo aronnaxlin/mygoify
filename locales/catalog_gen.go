@@ -758,6 +758,18 @@ func (msgs Messages) NotSignedIn() string {
 	return Catalog.Format(msgs.locale, "notSignedIn", nil)
 }
 
+// SignedOutNote says "登录 Spotify 后，这里会显示你的歌单、收藏和最近播放。"
+// in the language the app shows.
+func SignedOutNote() string {
+	return i18n.Say(func(l string) string { return In(l).SignedOutNote() })
+}
+
+// SignedOutNote says "登录 Spotify 后，这里会显示你的歌单、收藏和最近播放。"
+// in the language of msgs.
+func (msgs Messages) SignedOutNote() string {
+	return Catalog.Format(msgs.locale, "signedOutNote", nil)
+}
+
 // PlaybackProgress says "播放进度"
 // in the language the app shows.
 func PlaybackProgress() string {
@@ -3564,18 +3576,6 @@ func PlayWithYourSpotifyAfterRestart() string {
 // in the language of msgs.
 func (msgs Messages) PlayWithYourSpotifyAfterRestart() string {
 	return Catalog.Format(msgs.locale, "playWithYourSpotifyAfterRestart", nil)
-}
-
-// SampleMusicBeforeConnected says "连上之前，看到的是示例音乐"
-// in the language the app shows.
-func SampleMusicBeforeConnected() string {
-	return i18n.Say(func(l string) string { return In(l).SampleMusicBeforeConnected() })
-}
-
-// SampleMusicBeforeConnected says "连上之前，看到的是示例音乐"
-// in the language of msgs.
-func (msgs Messages) SampleMusicBeforeConnected() string {
-	return Catalog.Format(msgs.locale, "sampleMusicBeforeConnected", nil)
 }
 
 // Later says "稍后"

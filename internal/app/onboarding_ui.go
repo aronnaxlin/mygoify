@@ -407,8 +407,6 @@ func (a *app) onboardingFoot() {
 	switch {
 	case a.restartNeeded():
 		note = locales.PlayWithYourSpotifyAfterRestart()
-	case !a.live:
-		note = locales.SampleMusicBeforeConnected()
 	}
 	ui.Row().Style(style.Gap(10), style.Align(style.Center), style.Margin(12, 0, 0, 0)).Children(func() {
 		ui.Text(note).Style(style.FontSize(12), style.TextColor(p.faint), style.Grow(1), style.Shrink(1))

@@ -84,3 +84,38 @@ func TestAccountMenuFrames(t *testing.T) {
 		f.Close()
 	}
 }
+
+// Not connected to Spotify, the app starts signed out: no page shows the
+// fake library's made-up music, and each offers to sign in. Before, the
+// fake library's listener was signed in, and Home showed songs in Chinese
+// as if they were the listener's.
+func TestStartsSignedOutWithoutSpotify(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.settings.OnboardingDismissed = true
+	asked := false
+	stub(a).playlist = func(string) (*music.Playlist, error) { asked = true; return nil, nil }
+	a.boot()
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Frame()
+	if a.profile != nil || len(a.home.Recent) > 0 || len(a.mine) > 0 {
+		t.Fatalf("signed in as %+v, with %d songs and %d playlists", a.profile, len(a.home.Recent), len(a.mine))
+	}
+	for _, r := range []route{{page: pageSavedAlbums}, {page: pagePlaylist, id: "liked"}, {page: pageHome}} {
+		a.open(r)
+		tt.Frame()
+		if _, ok := tt.Find("sign-in"); !ok && !tt.HasText("未登录") {
+			t.Fatalf("%v offers no way to sign in", r)
+		}
+	}
+	if asked {
+		t.Error("asked the fake library for a playlist")
+	}
+	if err := tt.Click("登录 Spotify"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !a.ob.open.Peek() {
+		t.Fatal("signing in did not open the onboarding")
+	}
+}

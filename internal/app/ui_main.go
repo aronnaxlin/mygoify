@@ -240,6 +240,10 @@ func (a *app) show(r route) {
 
 // load loads what the page of r shows, unless it has.
 func (a *app) load(r route) {
+	if a.signedOut {
+		// Nobody's music to ask for.
+		return
+	}
 	switch r.page {
 	case pageHome:
 		a.freshenHome()
@@ -471,7 +475,22 @@ func (a *app) pageTop() {
 }
 
 func (a *app) content() {
-	ui.DynamicOn(a.route.Get, func(r route) {
+	type shown struct {
+		r   route
+		out bool
+	}
+	page := ui.NewMemo(func() shown {
+		a.accountRev.Get()
+		return shown{a.route.Get(), a.signedOut}
+	})
+	ui.DynamicOn(page.Get, func(s shown) {
+		r := s.r
+		if s.out {
+			// Every page is the listener's music: signed out, there is
+			// none to show.
+			a.signedOutPage()
+			return
+		}
 		// A new page starts at its top.
 		if a.scrolled != r {
 			a.pageScroll.ScrollTo(0, 0)
@@ -491,6 +510,21 @@ func (a *app) content() {
 		case pageSavedAlbums:
 			a.savedAlbumsView()
 		}
+	})
+}
+
+// signedOutPage is what each page shows while nobody is signed in: a way
+// to sign in.
+func (a *app) signedOutPage() {
+	p := a.pal
+	top, bottom := a.insets()
+	ui.Column().Style(s.Grow(1), s.Padding(top, 40, bottom, 40), s.Align(s.Center), s.Justify(s.Center), s.Gap(10)).Children(func() {
+		ui.Box().Style(s.Width(56), s.Height(56), s.Radius(28), s.Background(p.hover), s.Align(s.Center), s.Justify(s.Center), s.Margin(0, 0, 6, 0)).Children(func() {
+			ui.Icon(iconUser).Style(s.Width(26), s.Height(26), s.TextColor(p.muted))
+		})
+		ui.Text(locales.NotSignedIn()).Style(s.FontSize(20), s.FontWeight(700))
+		ui.Text(locales.SignedOutNote()).Style(s.FontSize(13), s.TextColor(p.muted), s.TextAlign(s.Center), s.MaxWidth(360), s.LineHeight(1.45))
+		ui.PrimaryButton(locales.LoginSpotify()).Key("sign-in").Style(s.Margin(8, 0, 0, 0)).OnClick(a.openOnboarding)
 	})
 }
 

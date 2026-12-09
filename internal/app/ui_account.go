@@ -13,6 +13,16 @@ import (
 // boot signs in with the login kept, if any, then loads the home page for
 // whoever is listening.
 func (a *app) boot() {
+	// Not connected to Spotify, nobody is signed in: the made-up music
+	// of the fake library is for tests, and showed signed-out listeners
+	// songs as if they were theirs.
+	if !a.live {
+		a.signedIn(nil)
+		if !a.settings.OnboardingDismissed {
+			a.openOnboarding()
+		}
+		return
+	}
 	a.homeLoading = true
 	bump(a.homeRev)
 	go func() {
@@ -23,7 +33,7 @@ func (a *app) boot() {
 			a.signedIn(prof)
 			// Not Spotify's yet, or not signed in to: onboarding, unless
 			// the listener put it off.
-			if (!a.live || prof == nil) && !a.settings.OnboardingDismissed {
+			if prof == nil && !a.settings.OnboardingDismissed {
 				a.openOnboarding()
 			}
 		})
@@ -32,7 +42,7 @@ func (a *app) boot() {
 
 // signedIn shows what is personal to prof, or to nobody.
 func (a *app) signedIn(prof *music.User) {
-	a.profile = prof
+	a.profile, a.signedOut = prof, prof == nil
 	a.mine, a.saved, a.liked, a.asking = nil, nil, nil, nil
 	a.likedPage = paged{}
 	a.home = music.Home{}
