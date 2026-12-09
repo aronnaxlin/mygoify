@@ -28,7 +28,7 @@ const radioSeeds = 3
 // radioCards shows the radios of the listener's top artists and songs, as
 // many as fit, taking turns: songs like those they listen to most, as
 // Spotify picks them. A click anywhere on one plays it.
-func (a *app) radioCards(c *ui.Context, h *music.Home) {
+func (a *app) radioCards(h *music.Home) ui.Element {
 	type seed struct {
 		key, name, sub string
 		cover          music.Images
@@ -45,13 +45,15 @@ func (a *app) radioCards(c *ui.Context, h *music.Home) {
 			seeds = append(seeds, seed{tr.URI(), tr.Name, tr.ArtistNames(), tr.Album.Images, func() { a.startRadio(tr.URI(), tr) }})
 		}
 	}
-	cols := a.columns(c, 168)
-	ui.Grid(c).Columns(cols).GapX(20).GapY(28).Children(func() {
-		for _, s := range seeds[:min(len(seeds), cols)] {
-			if a.coverCard(c.Key(s.key), locales.RadioOf(s.name), s.cover, s.sub, s.play) {
-				s.play()
-			}
-		}
+	return ui.Box().Children(func() {
+		ui.Dynamic(func() {
+			cols := a.columns(168)
+			a.cardGrid(168, func() {
+				for _, s := range seeds[:min(len(seeds), cols)] {
+					a.coverCard(locales.RadioOf(s.name), s.cover, s.sub, s.play, s.play).Key(s.key)
+				}
+			})
+		})
 	})
 }
 

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygoify/locales"
@@ -48,7 +49,7 @@ func (a *app) changed() {
 	if a.notch != nil {
 		a.notch.setEnabled(a.settings.Notch)
 	}
-	a.redraw()
+	bump(a.settingsRev)
 }
 
 func (a *app) changeLanguage() {
@@ -70,7 +71,7 @@ func (a *app) changeLanguage() {
 	if a.settingsWin != nil {
 		a.settingsWin.SetTitle(locales.Settings())
 	}
-	a.redraw()
+	bump(a.settingsRev)
 }
 
 func saveLocaleFile(tag string) {
@@ -89,279 +90,336 @@ func saveLocaleFile(tag string) {
 	_ = os.WriteFile(path, []byte(tag+"\n"), 0o644)
 }
 
-func (a *app) settingsView(c *ui.Context) {
-	t := *c.Theme()
-	p := paletteFor(&t)
-	t.Accent, t.AccentText = p.accent, p.onAccent
-	c.SetTheme(&t)
-	c.Root().Background(p.sidebar)
-	c.OnShortcut(ui.Cmd, ui.KeyW, func() { a.settingsWin.Close() })
-	s := &a.settings
-
-	ui.Scroll(c).Fill().Padding(24, 28, 32, 28).Gap(8).Children(func() {
-		// group is a card of settings, and under it a note of what isn't
-		// plain from their names, if anything is, as macOS's settings do.
-		group := func(title, note string, rows func()) {
-			ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(p.muted).Margin(14, 4, 4, 4)
-			ui.Column(c).Radius(12).Background(p.bg).Border(1, p.hairline).Dividers(1, p.hairline).Children(rows)
-			if note != "" {
-				ui.Text(c, note).FontSize(12).TextColor(p.muted).LineHeight(1.45).Margin(6, 16, 0, 16)
-			}
-		}
-		row := func(label string, control func()) {
-			ui.Row(c).Padding(12, 16).Gap(16).AlignItems(ui.Center).MinHeight(48).Children(func() {
-				ui.Text(c, label).FontSize(13.5).FontWeight(500).Grow(1).Shrink(1).MinWidth(0)
-				control()
-			})
-		}
-
-		// Only on macOS: elsewhere the icon is always in the notification
-		// area.
-		if runtime.GOOS == "darwin" {
-			group(locales.General(), "", func() {
-				row(locales.AppIcon(), func() {
-					icons := appIcons()
-					labels := make([]string, len(icons))
-					chosen := icons[0].label
-					for i, ic := range icons {
-						labels[i] = ic.label
-						if ic.id == s.AppIcon {
-							chosen = ic.label
-						}
-					}
-					if ui.Select(c.Key("app-icon"), &chosen, labels).Label(locales.AppIcon()).Width(150).Changed() {
-						for _, ic := range icons {
-							if ic.label == chosen {
-								s.AppIcon = ic.id
-							}
-						}
-						a.changed()
-						a.changeAppIcon()
-					}
-				})
-			})
-		}
-
-		// What happens to the music as the app goes (DESIGN.md §4.2):
-		// Soloist plays apart from the window. Soloist has no quality to
-		// set: Spotify keeps one for each Connect device, chosen in its own
-		// apps but not on the web, and Soloist played at 160 kbps until it
-		// was (2026-11-02).
-		device := s.Spotify.withEnv().DeviceName
-		group(locales.Playback(), locales.PlaybackQualityNote(device), func() {
-			row(locales.Quality(), func() {
-				ui.Text(c, locales.SelectInOfficialApp()).FontSize(12.5).TextColor(p.muted)
-			})
-			modes := quitModes()
-			mode := modes[0]
-			for _, m := range modes {
-				if m.id == s.Quit {
-					mode = m
-				}
-			}
-			row(locales.WhenQuittingApp(), func() {
-				labels := make([]string, len(modes))
-				for i, m := range modes {
-					labels[i] = m.label
-				}
-				chosen := mode.label
-				if ui.Select(c.Key("quit"), &chosen, labels).Label(locales.WhenQuittingApp()).Width(170).Changed() {
-					for _, m := range modes {
-						if m.label == chosen {
-							s.Quit = m.id
-						}
-					}
-					a.changed()
-				}
-			})
-			row(locales.ClickPlaysSong(), func() {
-				if ui.Switch(c.Key("click-plays"), &s.ClickPlays).Label(locales.ClickPlaysSong()).Changed() {
-					a.changed()
-				}
-			})
-			if a.canHide() {
-				row(locales.CloseWindowQuits(), func() {
-					if ui.Switch(c.Key("close-quits"), &s.CloseQuits).Label(locales.CloseWindowQuits()).Changed() {
-						a.changed()
-					}
-				})
-			}
-			row(locales.StartSoloistAtLogin(), func() {
-				if ui.Switch(c.Key("soloist-at-login"), &s.Spotify.SoloistAtLogin).Label(locales.StartSoloistAtLogin()).Changed() {
-					a.changed()
-					a.changeAtLogin()
-				}
-			})
-		})
-
-		group(locales.Lyrics(), locales.LyricsSourcesNote(), func() {
-			row(locales.LyricsServer(), func() {
-				if ui.TextInput(c.Key("lyrics-server"), &s.LyricsServer).Placeholder("https://lrclib.net").Label(locales.LyricsServer()).FontSize(13).Width(200).Changed() {
-					a.changed()
-				}
-			})
-			row(locales.NeteaseCloudMusic(), func() {
-				if ui.Switch(c.Key("lyrics-netease"), &s.LyricsNetEase).Label(locales.NeteaseCloudMusic()).Changed() {
-					a.lyricsSourceChanged()
-				}
-			})
-			row(locales.QqMusic(), func() {
-				if ui.Switch(c.Key("lyrics-qq"), &s.LyricsQQ).Label(locales.QqMusic()).Changed() {
-					a.lyricsSourceChanged()
-				}
-			})
-		})
-
-		// Only on macOS, the one with a notch player.
-		if a.notch != nil {
-			group(locales.NotchPlayer(), "", func() {
-				row(locales.NotchPlayer(), func() {
-					if ui.Switch(c.Key("notch"), &s.Notch).Label(locales.NotchPlayer()).Changed() {
-						a.changed()
-					}
-				})
-				row(locales.ShowActivityWhilePlaying(), func() {
-					if ui.Switch(c.Key("activity"), &s.NotchActivity).Label(locales.ShowActivityWhilePlaying()).Disabled(!s.Notch).Changed() {
-						a.changed()
-					}
-				})
-				row(locales.PersistentOnNotchlessScreens(), func() {
-					if ui.Switch(c.Key("virtual"), &s.NotchVirtual).Label(locales.PersistentOnNotchlessScreens()).Disabled(!s.Notch).Changed() {
-						a.changed()
-					}
-				})
-			})
-		}
-
-		group(locales.Appearance(), "", func() {
-			row(locales.Appearance(), func() {
-				modes := []string{"system", "light", "dark"}
-				i := 0
-				for k, m := range modes {
-					if m == s.Appearance {
-						i = k
-					}
-				}
-				if segmented(c.Key("appearance"), &i, locales.FollowSystem(), locales.Light(), locales.Dark()) {
-					s.Appearance = modes[i]
-					a.changed()
-				}
-			})
-			row(locales.Language(), func() {
-				options := []struct{ id, label string }{
-					{"", locales.FollowSystem()},
-					{"zh-Hans", "简体中文"},
-					{"zh-Hant", "繁體中文"},
-					{"en", "English"},
-					{"ja", "日本語"},
-				}
-				labels := make([]string, len(options))
-				chosen := options[0].label
-				for k, opt := range options {
-					labels[k] = opt.label
-					if opt.id == s.Language {
-						chosen = opt.label
-					}
-				}
-				if ui.Select(c.Key("language"), &chosen, labels).Label(locales.SelectLanguage()).Width(150).Changed() {
-					for _, opt := range options {
-						if opt.label == chosen {
-							s.Language = opt.id
-						}
-					}
-					a.changed()
-					a.changeLanguage()
-				}
-			})
-		})
-
-		group(locales.ExperimentalFeatures(), locales.ExperimentalNote(), func() {
-			row(locales.ProgressBarSmoke(), func() {
-				if ui.Switch(c.Key("smoke"), &s.Smoke).Label(locales.ProgressBarSmoke()).Changed() {
-					a.changed()
-				}
-			})
-			row(locales.FogBackdrop(), func() {
-				if ui.Switch(c.Key("fog"), &s.Fog).Label(locales.FogBackdrop()).Changed() {
-					a.changed()
-				}
-			})
-		})
-
-		// What Soloist is, and what its version has left: renaming it takes
-		// the next start of the app, for the service file carries the name.
-		note := a.soloistAbout() + locales.DeviceNameNote() + locales.SecretsNote()
-		group(locales.Account(), note, func() {
-			row(locales.ConnectSpotify(), func() {
-				if ui.Button(c.Key("onboarding"), locales.SettingsEllipsis()).Clicked() {
-					a.showMain()
-					a.openOnboarding()
-					a.win.Invalidate()
-				}
-			})
-			row(locales.DeviceName(), func() {
-				if ui.TextInput(c.Key("device-name"), &s.Spotify.DeviceName).Placeholder(defaultDeviceName()).Label(locales.FillDeviceName()).FontSize(13).Width(200).Changed() {
-					a.keepSettings()
-				}
-			})
-			row(locales.SecretsKeptIn(), func() {
-				labels := []string{locales.SystemKeychain(), locales.LocalFiles()}
-				chosen := labels[0]
-				if s.Spotify.SecretsInFiles {
-					chosen = labels[1]
-				}
-				if ui.Select(c.Key("secrets"), &chosen, labels).Label(locales.SecretsKeptIn()).Width(170).Changed() {
-					s.Spotify.SecretsInFiles = chosen == labels[1]
-					a.keepSettings()
-				}
-			})
-			if a.profile == nil {
-				row(locales.NotSignedIn(), func() {
-					if ui.PrimaryButton(c.Key("login"), locales.Login()).Clicked() {
-						a.showMain()
-						a.openOnboarding()
-						a.win.Invalidate()
-					}
-				})
+// choice is a select of labels, calling onChange with the index chosen
+// when the listener picks another.
+func choice(key, label string, width float32, labels []string, at func() int, onChange func(int)) {
+	chosen := ui.NewSignal(labels[max(ui.Untrack(at), 0)])
+	ui.Watch(at, func(i, _ int) { chosen.Set(labels[max(i, 0)]) })
+	ui.Select(chosen, labels).Key(key).Label(label).Style(style.Width(width)).OnChange(func() {
+		v := chosen.Peek()
+		for i, n := range labels {
+			if n == v {
+				onChange(i)
 				return
 			}
-			prof := a.profile
-			ui.Row(c).Padding(12, 16).Gap(12).AlignItems(ui.Center).Children(func() {
-				a.avatar(c, prof.Images, 36, p.press, prof.Name)
-				ui.Column(c).Grow(1).Gap(2).Children(func() {
-					ui.Text(c, prof.Name).FontSize(13.5).FontWeight(600)
-					ui.Text(c, locales.SignedInSpotify()).FontSize(12).TextColor(p.muted)
-				})
-				if ui.Button(c.Key("logout"), locales.SignOut()).Clicked() {
-					a.signOut()
-				}
-			})
-		})
-
-		if a.updates {
-			var checked string
-			if t := lastUpdateCheck(); !t.IsZero() {
-				checked = locales.LastChecked(relativeTime(t, time.Now()))
-			}
-			group(locales.Updates(), checked, func() {
-				row(locales.AutomaticallyCheckForUpdates(), func() {
-					on := updateChecks()
-					if ui.Switch(c.Key("update-checks"), &on).Label(locales.AutomaticallyCheckForUpdates()).Changed() {
-						setUpdateChecks(on)
-					}
-				})
-				row(locales.AutomaticallyDownloadAndInstall(), func() {
-					on := updateDownloads()
-					if ui.Switch(c.Key("update-downloads"), &on).Label(locales.AutomaticallyDownloadAndInstall()).Disabled(!updateChecks()).Changed() {
-						setUpdateDownloads(on)
-					}
-				})
-				row(locales.CurrentVersion(mygo.App.Version()), func() {
-					if ui.Button(c.Key("check-updates"), locales.CheckForUpdates()).Clicked() {
-						checkForUpdates()
-					}
-				})
-			})
 		}
+	})
+}
+
+// settingsSwitch is a switch kept in step with get, calling onChange as
+// the listener turns it.
+func settingsSwitch(key, label string, get func() bool, disabled func() bool, onChange func(bool)) {
+	on := ui.NewSignal(ui.Untrack(get))
+	ui.Watch(get, func(v, _ bool) { on.Set(v) })
+	sw := ui.Switch(on, "").Key(key).Label(label).OnChange(func() { onChange(on.Peek()) })
+	if disabled != nil {
+		sw.Disabled(disabled)
+	}
+}
+
+// settingsText is a field of text kept in *v, calling onChange as the
+// listener types.
+func settingsText(key, label, placeholder string, v *string, onChange func()) {
+	text := ui.NewSignal(*v)
+	ui.Watch(text.Get, func(t, _ string) {
+		if t != *v {
+			*v = t
+			onChange()
+		}
+	})
+	ui.TextInput(text).Placeholder(placeholder).Key(key).Label(label).Style(style.FontSize(13), style.Width(200))
+}
+
+func (a *app) settingsView() {
+	c := ui.Current()
+	c.SetThemes(appThemes())
+	p := appPalette
+	c.Root().Style(style.Background(p.sidebar))
+	ui.Shortcut(ui.Cmd, ui.KeyW, func() {
+		if a.settingsWin != nil {
+			a.settingsWin.Close()
+		}
+	})
+	s := &a.settings
+	// set is a setting's value, followed as the settings change.
+	set := func(v func() bool) func() bool {
+		return func() bool { a.settingsRev.Get(); return v() }
+	}
+
+	lang := ui.NewMemo(func() string {
+		a.settingsRev.Get()
+		return s.Language
+	})
+	// In another language, everything says it anew.
+	ui.DynamicOn(lang.Get, func(string) {
+		ui.ScrollView().TrackScroll(a.settingsScroll).Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(24, 28, 32, 28), style.Gap(8)).Children(func() {
+			// group is a card of settings, and under it a note of what isn't
+			// plain from their names, if anything is, as macOS's settings do.
+			group := func(title, note string, rows func()) {
+				ui.Text(title).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(p.muted), style.Margin(14, 4, 4, 4))
+				ui.Column().Style(style.Radius(12), style.Background(p.bg), style.BorderWidth(1), style.BorderColor(p.hairline)).
+					Dividers(style.Rule{Width: 1, Color: p.hairline}).Children(rows)
+				if note != "" {
+					ui.Text(note).Style(style.FontSize(12), style.TextColor(p.muted), style.LineHeight(1.45), style.Margin(6, 16, 0, 16))
+				}
+			}
+			row := func(label string, control func()) {
+				ui.Row().Style(style.Padding(12, 16), style.Gap(16), style.Align(style.Center), style.MinHeight(48)).Children(func() {
+					ui.Text(label).Style(style.FontSize(13.5), style.FontWeight(500), style.Grow(1), style.Shrink(1), style.MinWidth(0))
+					control()
+				})
+			}
+
+			// Only on macOS: elsewhere the icon is always in the
+			// notification area.
+			if runtime.GOOS == "darwin" {
+				group(locales.General(), "", func() {
+					row(locales.AppIcon(), func() {
+						icons := appIcons()
+						labels := make([]string, len(icons))
+						for i, ic := range icons {
+							labels[i] = ic.label
+						}
+						choice("app-icon", locales.AppIcon(), 150, labels, func() int {
+							a.settingsRev.Get()
+							for i, ic := range icons {
+								if ic.id == s.AppIcon {
+									return i
+								}
+							}
+							return 0
+						}, func(i int) {
+							s.AppIcon = icons[i].id
+							a.changed()
+							a.changeAppIcon()
+						})
+					})
+				})
+			}
+
+			// What happens to the music as the app goes (DESIGN.md §4.2):
+			// Soloist plays apart from the window. Soloist has no quality
+			// to set: Spotify keeps one for each Connect device, chosen in
+			// its own apps but not on the web, and Soloist played at 160
+			// kbps until it was (2026-11-02).
+			device := s.Spotify.withEnv().DeviceName
+			group(locales.Playback(), locales.PlaybackQualityNote(device), func() {
+				row(locales.Quality(), func() {
+					ui.Text(locales.SelectInOfficialApp()).Style(style.FontSize(12.5), style.TextColor(p.muted))
+				})
+				row(locales.WhenQuittingApp(), func() {
+					modes := quitModes()
+					labels := make([]string, len(modes))
+					for i, m := range modes {
+						labels[i] = m.label
+					}
+					choice("quit", locales.WhenQuittingApp(), 170, labels, func() int {
+						a.settingsRev.Get()
+						for i, m := range modes {
+							if m.id == s.Quit {
+								return i
+							}
+						}
+						return 0
+					}, func(i int) {
+						s.Quit = modes[i].id
+						a.changed()
+					})
+				})
+				row(locales.ClickPlaysSong(), func() {
+					settingsSwitch("click-plays", locales.ClickPlaysSong(), set(func() bool { return s.ClickPlays }), nil, func(v bool) {
+						s.ClickPlays = v
+						a.changed()
+					})
+				})
+				if a.canHide() {
+					row(locales.CloseWindowQuits(), func() {
+						settingsSwitch("close-quits", locales.CloseWindowQuits(), set(func() bool { return s.CloseQuits }), nil, func(v bool) {
+							s.CloseQuits = v
+							a.changed()
+						})
+					})
+				}
+				row(locales.StartSoloistAtLogin(), func() {
+					settingsSwitch("soloist-at-login", locales.StartSoloistAtLogin(), set(func() bool { return s.Spotify.SoloistAtLogin }), nil, func(v bool) {
+						s.Spotify.SoloistAtLogin = v
+						a.changed()
+						a.changeAtLogin()
+					})
+				})
+			})
+
+			group(locales.Lyrics(), locales.LyricsSourcesNote(), func() {
+				row(locales.LyricsServer(), func() {
+					settingsText("lyrics-server", locales.LyricsServer(), "https://lrclib.net", &s.LyricsServer, a.changed)
+				})
+				row(locales.NeteaseCloudMusic(), func() {
+					settingsSwitch("lyrics-netease", locales.NeteaseCloudMusic(), set(func() bool { return s.LyricsNetEase }), nil, func(v bool) {
+						s.LyricsNetEase = v
+						a.lyricsSourceChanged()
+					})
+				})
+				row(locales.QqMusic(), func() {
+					settingsSwitch("lyrics-qq", locales.QqMusic(), set(func() bool { return s.LyricsQQ }), nil, func(v bool) {
+						s.LyricsQQ = v
+						a.lyricsSourceChanged()
+					})
+				})
+			})
+
+			// Only on macOS, the one with a notch player.
+			if a.notch != nil {
+				notchOff := set(func() bool { return !s.Notch })
+				group(locales.NotchPlayer(), "", func() {
+					row(locales.NotchPlayer(), func() {
+						settingsSwitch("notch", locales.NotchPlayer(), set(func() bool { return s.Notch }), nil, func(v bool) {
+							s.Notch = v
+							a.changed()
+						})
+					})
+					row(locales.ShowActivityWhilePlaying(), func() {
+						settingsSwitch("activity", locales.ShowActivityWhilePlaying(), set(func() bool { return s.NotchActivity }), notchOff, func(v bool) {
+							s.NotchActivity = v
+							a.changed()
+						})
+					})
+					row(locales.PersistentOnNotchlessScreens(), func() {
+						settingsSwitch("virtual", locales.PersistentOnNotchlessScreens(), set(func() bool { return s.NotchVirtual }), notchOff, func(v bool) {
+							s.NotchVirtual = v
+							a.changed()
+						})
+					})
+				})
+			}
+
+			group(locales.Appearance(), "", func() {
+				row(locales.Appearance(), func() {
+					modes := []string{"system", "light", "dark"}
+					at := 0
+					for k, m := range modes {
+						if m == s.Appearance {
+							at = k
+						}
+					}
+					segmented(ui.NewSignal(at), func(i int) {
+						s.Appearance = modes[i]
+						a.changed()
+					}, locales.FollowSystem(), locales.Light(), locales.Dark())
+				})
+				row(locales.Language(), func() {
+					options := []struct{ id, label string }{
+						{"", locales.FollowSystem()},
+						{"zh-Hans", "简体中文"},
+						{"zh-Hant", "繁體中文"},
+						{"en", "English"},
+						{"ja", "日本語"},
+					}
+					labels := make([]string, len(options))
+					at := 0
+					for k, opt := range options {
+						labels[k] = opt.label
+						if opt.id == s.Language {
+							at = k
+						}
+					}
+					choice("language", locales.SelectLanguage(), 150, labels, func() int { return at }, func(i int) {
+						s.Language = options[i].id
+						a.changed()
+						a.changeLanguage()
+					})
+				})
+			})
+
+			group(locales.ExperimentalFeatures(), locales.ExperimentalNote(), func() {
+				row(locales.ProgressBarSmoke(), func() {
+					settingsSwitch("smoke", locales.ProgressBarSmoke(), set(func() bool { return s.Smoke }), nil, func(v bool) {
+						s.Smoke = v
+						a.changed()
+					})
+				})
+				row(locales.FogBackdrop(), func() {
+					settingsSwitch("fog", locales.FogBackdrop(), set(func() bool { return s.Fog }), nil, func(v bool) {
+						s.Fog = v
+						a.changed()
+					})
+				})
+			})
+
+			// What Soloist is, and what its version has left: renaming it
+			// takes the next start of the app, for the service file carries
+			// the name.
+			note := a.soloistAbout() + locales.DeviceNameNote() + locales.SecretsNote()
+			group(locales.Account(), note, func() {
+				row(locales.ConnectSpotify(), func() {
+					ui.Button(locales.SettingsEllipsis()).Key("onboarding").OnClick(func() {
+						a.showMain()
+						a.openOnboarding()
+					})
+				})
+				row(locales.DeviceName(), func() {
+					settingsText("device-name", locales.FillDeviceName(), defaultDeviceName(), &s.Spotify.DeviceName, a.keepSettings)
+				})
+				row(locales.SecretsKeptIn(), func() {
+					labels := []string{locales.SystemKeychain(), locales.LocalFiles()}
+					choice("secrets", locales.SecretsKeptIn(), 170, labels, func() int {
+						a.settingsRev.Get()
+						if s.Spotify.SecretsInFiles {
+							return 1
+						}
+						return 0
+					}, func(i int) {
+						s.Spotify.SecretsInFiles = i == 1
+						a.keepSettings()
+					})
+				})
+				ui.Dynamic(func() {
+					a.accountRev.Get()
+					prof := a.profile
+					if prof == nil {
+						row(locales.NotSignedIn(), func() {
+							ui.PrimaryButton(locales.Login()).Key("login").OnClick(func() {
+								a.showMain()
+								a.openOnboarding()
+							})
+						})
+						return
+					}
+					ui.Row().Style(style.Padding(12, 16), style.Gap(12), style.Align(style.Center)).Children(func() {
+						a.avatar(prof.Images, 36, p.press, prof.Name)
+						ui.Column().Style(style.Grow(1), style.Gap(2)).Children(func() {
+							ui.Text(prof.Name).Style(style.FontSize(13.5), style.FontWeight(600))
+							ui.Text(locales.SignedInSpotify()).Style(style.FontSize(12), style.TextColor(p.muted))
+						})
+						ui.Button(locales.SignOut()).Key("logout").OnClick(a.signOut)
+					})
+				})
+			})
+
+			if a.updates {
+				ui.Dynamic(func() {
+					a.updaterRev.Get()
+					var checked string
+					if t := lastUpdateCheck(); !t.IsZero() {
+						checked = locales.LastChecked(relativeTime(t, time.Now()))
+					}
+					group(locales.Updates(), checked, func() {
+						row(locales.AutomaticallyCheckForUpdates(), func() {
+							settingsSwitch("update-checks", locales.AutomaticallyCheckForUpdates(),
+								func() bool { a.updaterRev.Get(); return updateChecks() }, nil,
+								func(v bool) { setUpdateChecks(v); bump(a.updaterRev) })
+						})
+						row(locales.AutomaticallyDownloadAndInstall(), func() {
+							settingsSwitch("update-downloads", locales.AutomaticallyDownloadAndInstall(),
+								func() bool { a.updaterRev.Get(); return updateDownloads() },
+								func() bool { a.updaterRev.Get(); return !updateChecks() },
+								func(v bool) { setUpdateDownloads(v); bump(a.updaterRev) })
+						})
+						row(locales.CurrentVersion(mygo.App.Version()), func() {
+							ui.Button(locales.CheckForUpdates()).Key("check-updates").OnClick(checkForUpdates)
+						})
+					})
+				})
+			}
+		})
 	})
 }

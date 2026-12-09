@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"github.com/egoist/mygo/ui"
 	"log"
 	"net/url"
 	"os"
@@ -100,9 +101,8 @@ const (
 
 // onboardState is the onboarding dialog.
 type onboardState struct {
-	open  bool
-	shown bool // the dialog was open as it was last built
-	step  int  // the step that shows its controls
+	open *ui.Signal[bool]
+	step int // the step that shows its controls
 	// have is what each step has set up, as it was last looked at.
 	have struct{ app, login, bin, key bool }
 	paired,
@@ -111,7 +111,7 @@ type onboardState struct {
 	// until it starts again.
 	dirty bool
 
-	clientID, redirect string // the fields of the first step
+	clientID, redirect *ui.Signal[string] // the fields of the first step
 	appErr             string
 	loginWaiting       bool
 	loginErr           string
@@ -119,10 +119,15 @@ type onboardState struct {
 	stopLogin          context.CancelFunc
 	binErr             string
 	dl                 download
-	key                string // what the field holds, never shown
+	key                *ui.Signal[string] // what the field holds, never shown
 	keyState           keyState
 	keyGen             int
 	stopKey            context.CancelFunc
+}
+
+func (ob *onboardState) init() {
+	ob.open = ui.NewSignal(false)
+	ob.clientID, ob.redirect, ob.key = ui.NewSignal(""), ui.NewSignal(""), ui.NewSignal("")
 }
 
 // download is Soloist being downloaded, or unpacked from a file chosen.
@@ -198,10 +203,12 @@ func (a *app) look() {
 	ob.have.login = err == nil
 	ob.have.bin = cfg.SoloistBin != "" && isExecutable(cfg.SoloistBin)
 	ob.have.key = soloistKey(keep) != ""
-	ob.clientID, ob.redirect = cfg.ClientID, cfg.RedirectURI
-	if ob.redirect == "" {
-		ob.redirect = defaultRedirect
+	redirect := cfg.RedirectURI
+	if redirect == "" {
+		redirect = defaultRedirect
 	}
+	ob.clientID.Set(cfg.ClientID)
+	ob.redirect.Set(redirect)
 }
 
 // done says whether step i has what it sets up.
@@ -249,7 +256,7 @@ func (a *app) restartNeeded() bool {
 // openOnboarding opens the dialog at the first step not done.
 func (a *app) openOnboarding() {
 	a.look()
-	a.ob.open = true
+	a.ob.open.Set(true)
 	a.goTo(a.firstUndone())
 }
 
@@ -276,7 +283,7 @@ func (a *app) next(i int) {
 // closeOnboarding closes the dialog, and drops what was under way in it.
 func (a *app) closeOnboarding() {
 	ob := &a.ob
-	ob.open = false
+	ob.open.Set(false)
 	a.stopOnboarding()
 }
 
@@ -300,7 +307,7 @@ func (a *app) stopOnboarding() {
 	if ob.keyState == keyChecking {
 		ob.keyState = keyIdle
 	}
-	ob.key = ""
+	ob.key.Set("")
 }
 
 // dismiss closes the dialog, and does not open it as the app starts
@@ -316,7 +323,7 @@ func (a *app) dismiss() {
 // saveApp keeps the client ID and the redirect URI typed.
 func (a *app) saveApp() {
 	ob := &a.ob
-	id, redirect := strings.TrimSpace(ob.clientID), strings.TrimSpace(ob.redirect)
+	id, redirect := strings.TrimSpace(ob.clientID.Peek()), strings.TrimSpace(ob.redirect.Peek())
 	if redirect == "" {
 		redirect = defaultRedirect
 	}
@@ -503,7 +510,7 @@ func (a *app) cancelDownload() {
 // has no pairing to try it on.
 func (a *app) submitKey() {
 	ob := &a.ob
-	key := strings.TrimSpace(ob.key)
+	key := strings.TrimSpace(ob.key.Peek())
 	cfg := a.settings.Spotify.withEnv()
 	if key == "" || ob.keyState == keyChecking || !ob.have.bin {
 		return
@@ -544,7 +551,7 @@ func (a *app) submitKey() {
 			if state == keyInvalid || state == keyFailed {
 				return
 			}
-			ob.key = ""
+			ob.key.Set("")
 			ob.dirty = true
 			ob.paired = false
 			a.look()
@@ -595,7 +602,7 @@ func (a *app) pairSoloist() {
 			}
 			a.ob.paired = true
 			a.ob.dirty = true
-			if a.ob.open && a.ob.step == stepPair {
+			if a.ob.open.Peek() && a.ob.step == stepPair {
 				a.next(stepPair)
 			}
 		})
@@ -609,7 +616,8 @@ func (a *app) redo(i int) {
 	a.cancelLogin()
 	switch i {
 	case stepKey:
-		ob.keyState, ob.key = keyIdle, ""
+		ob.keyState = keyIdle
+		ob.key.Set("")
 	case stepPair:
 		ob.paired = false
 	}

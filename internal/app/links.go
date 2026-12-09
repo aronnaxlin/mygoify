@@ -41,7 +41,7 @@ func spotifyLink(s string) (kind, id string, ok bool) {
 func (a *app) openArgs(args []string) {
 	for _, arg := range args {
 		if _, _, ok := spotifyLink(arg); ok {
-			a.nowPlaying = false
+			a.nowPlaying.Set(false)
 			a.openLink(arg)
 			return
 		}
@@ -67,7 +67,7 @@ func (a *app) openLink(s string) bool {
 		if uri := "spotify:playlist:" + id; music.IsMix(uri) {
 			a.seeMix(uri, "", time.Now())
 			a.pl.PlayQueue(uri, nil, 0)
-			a.toast = locales.MixKept()
+			a.toast.Set(locales.MixKept())
 			return true
 		}
 		a.openPage(route{page: pagePlaylist, id: id})

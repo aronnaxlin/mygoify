@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygoify/internal/lyrics"
@@ -31,7 +32,7 @@ func playingApp() (*app, *ui.Tester, *int) {
 	a.setLyrics(lines)
 	a.pl.Hold(0)
 	builds := 0
-	tt := ui.NewTester(func(c *ui.Context) { builds++; a.view(c) }, 1200, 800)
+	tt := ui.NewTester(func() { builds++; a.view() }, 1200, 800)
 	return a, tt, &builds
 }
 
@@ -45,7 +46,7 @@ func framesAt(a *app, tt *ui.Tester, pos time.Duration) int {
 	asked := 0
 	for range 60 {
 		tt.Advance(time.Second / 60)
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			asked++
 			tt.Frame()
 		}
@@ -65,17 +66,19 @@ func TestNowPlayingFrameBudget(t *testing.T) {
 	// Its rows still, the wall asks for no more than the lyrics beside it
 	// do: it moves only as it is moved.
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.nowPlaying, a.npPane = true, paneLyrics
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneLyrics)
 	lyricsFrames := framesAt(a, tt, 12*time.Second)
-	a.npPane = paneWall
+	a.npPane.Set(paneWall)
 	if n := framesAt(a, tt, 12*time.Second); n > lyricsFrames+3 {
 		t.Errorf("the wall, still: %d frames a second, the lyrics %d", n, lyricsFrames)
 	}
 	tt.SetPreferences(ui.Preferences{})
-	a.npPane = paneStage
+	a.npPane.Set(paneStage)
 	a.settings.StageSparks = true
 	for _, s := range stageStyles() {
 		a.settings.StageStyle = s.id
+		bump(a.settingsRev)
 		if n := framesAt(a, tt, 18*time.Second); n > 12 {
 			t.Errorf("the stage between lines, in %s: %d frames a second", s.label, n)
 		}
@@ -86,8 +89,8 @@ func TestNowPlayingFrameBudget(t *testing.T) {
 // go, so that the backdrop stops asking for frames.
 func TestBackdropFadeEnds(t *testing.T) {
 	a, tt, _ := coverApp(t)
-	a.art.art["a#backdrop"] = &artwork{tint: ui.RGB(200, 40, 40)}
-	a.art.art["b#backdrop"] = &artwork{tint: ui.RGB(40, 40, 200)}
+	a.art.art["a#backdrop"] = &artwork{tint: mygostyle.RGB(200, 40, 40)}
+	a.art.art["b#backdrop"] = &artwork{tint: mygostyle.RGB(40, 40, 200)}
 	q := a.pl.Queue()
 	q[1].Album.Images, q[2].Album.Images = music.Images{{URL: "a"}}, music.Images{{URL: "b"}}
 	tt.Frame()

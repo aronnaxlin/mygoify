@@ -21,7 +21,7 @@ func TestNowPlayingClosesAsOneLayer(t *testing.T) {
 	a.setLyrics(nil)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.SetDark(false)
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -29,10 +29,8 @@ func TestNowPlayingClosesAsOneLayer(t *testing.T) {
 		t.Fatal("now playing did not open")
 	}
 	// Mid-way out, it still covers the page and the sidebar alike.
-	a.nowPlaying = false
-	tt.Frame()
-	tt.Advance(60 * time.Millisecond)
-	tt.Frame()
+	a.nowPlaying.Set(false)
+	tt.Advance(44 * time.Millisecond)
 	img := tt.Image()
 	sx, sy := img.Bounds().Dx(), img.Bounds().Dy()
 	dark := func(x, y float32) bool {
@@ -56,7 +54,8 @@ func TestQueueStaysAsATrackIsPlayed(t *testing.T) {
 		tracks = append(tracks, music.Track{ID: fmt.Sprint(i + 1), Name: fmt.Sprintf("歌%02d", i), Duration: 200000})
 	}
 	a.pl.Cue(tracks)
-	a.nowPlaying, a.npPane = true, paneQueue
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneQueue)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	tt.Frame()
@@ -93,7 +92,7 @@ func TestPrevGoesBackASong(t *testing.T) {
 	a.pl.Cue([]music.Track{{ID: "1", Name: "一", Duration: 200000}, {ID: "2", Name: "二", Duration: 200000}})
 	a.setLyrics(nil)
 	a.pl.Hold(30 * time.Second)
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	tt.Advance(time.Second)
@@ -120,7 +119,7 @@ func TestCmdNumberChoosesTab(t *testing.T) {
 		a.settings = defaultSettings()
 		a.pl.Cue([]music.Track{c.track})
 		a.setLyrics(nil)
-		a.nowPlaying = true
+		a.nowPlaying.Set(true)
 		tt := ui.NewTester(a.view, 1200, 800)
 		tt.Frame()
 		for i, n := range c.keys {
@@ -129,8 +128,8 @@ func TestCmdNumberChoosesTab(t *testing.T) {
 			}
 			tt.Key(ui.Cmd, ui.Key1+ui.Key(n-1))
 			tt.Frame()
-			if a.npPane != c.panes[i] {
-				t.Errorf("%s: ⌘%d chose pane %d, want %d", c.track.Name, n, a.npPane, c.panes[i])
+			if a.npPane.Get() != c.panes[i] {
+				t.Errorf("%s: ⌘%d chose pane %d, want %d", c.track.Name, n, a.npPane.Get(), c.panes[i])
 			}
 		}
 	}
@@ -144,7 +143,7 @@ func TestNowPlayingTabsStayPut(t *testing.T) {
 	a.settings = defaultSettings()
 	a.pl.Cue([]music.Track{{ID: "1", Name: "一", Duration: 200000}})
 	a.setLyrics(nil)
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt := ui.NewTester(a.view, 1200, 800)
 	settle := func() {
 		tt.Frame()
@@ -159,7 +158,7 @@ func TestNowPlayingTabsStayPut(t *testing.T) {
 	for _, tab := range []string{"律动", "待播清单", "选歌", "歌词"} {
 		tt.Click(tab)
 		settle()
-		if a.npPane == paneLyrics && tab != "歌词" {
+		if a.npPane.Peek() == paneLyrics && tab != "歌词" {
 			t.Fatalf("%s was not chosen", tab)
 		}
 		if r, _ := tt.Find("歌词"); r.X != first.X || r.Y != first.Y {
@@ -182,7 +181,7 @@ func TestTranslationsOnlyInChinese(t *testing.T) {
 		a.settings = defaultSettings()
 		a.pl.Cue([]music.Track{{ID: "1", Name: "Hello", Duration: 200000}})
 		a.setLyrics([]lyrics.Line{{At: 0, End: 5 * time.Second, Text: "Hello from the other side", Translation: "来自另一边的问候"}})
-		a.nowPlaying = true
+		a.nowPlaying.Set(true)
 		tt := ui.NewTester(a.view, 1200, 800)
 		tt.SetLocale(c.locale)
 		tt.Advance(time.Second)
@@ -201,7 +200,7 @@ func TestCoverCentersWithoutLyrics(t *testing.T) {
 	a.settings = defaultSettings()
 	a.pl.Cue([]music.Track{{ID: "1", Name: "一"}, {ID: "2", Name: "二"}})
 	a.setLyrics(nil)
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt := ui.NewTester(a.view, 1200, 800)
 	settle := func() ui.Rect {
 		tt.Frame()

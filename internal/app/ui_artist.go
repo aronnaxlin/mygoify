@@ -3,6 +3,7 @@ package app
 import (
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygoify/internal/music"
@@ -13,39 +14,37 @@ import (
 // their page in color, brightening to hover under the pointer, and then,
 // with album, a link to its album. An artist Spotify has no page for,
 // credited by name alone, is plain text.
-func (a *app) artistLinks(c *ui.Context, tr *music.Track, color, hover ui.Color, album ...bool) ui.Element {
-	return ui.RichText(c).TextColor(color).Children(func() {
+func (a *app) artistLinks(tr *music.Track, color, hover style.Color, album ...bool) ui.Element {
+	return ui.RichText(func() {
 		for i, ar := range tr.Artists {
 			if i > 0 {
-				ui.Text(c, ", ")
+				ui.Text(", ")
 			}
 			switch {
 			case ar.ID != "":
-				a.link(c.Key(i), ar.Name, color, hover, route{page: pageArtist, id: ar.ID})
+				a.link(ar.Name, color, hover, route{page: pageArtist, id: ar.ID})
 			default:
-				ui.Text(c, ar.Name)
+				ui.Text(ar.Name)
 			}
 		}
 		if len(album) > 0 && album[0] && tr.Album.Name != "" {
-			ui.Text(c, " — ")
+			ui.Text(" — ")
 			switch {
 			case tr.Album.ID != "":
-				a.link(c.Key("album"), tr.Album.Name, color, hover, route{page: pageAlbum, id: tr.Album.ID})
+				a.link(tr.Album.Name, color, hover, route{page: pageAlbum, id: tr.Album.ID})
 			default:
-				ui.Text(c, tr.Album.Name)
+				ui.Text(tr.Album.Name)
 			}
 		}
-	})
+	}).Style(style.TextColor(color))
 }
 
 // link is text in a RichText that opens a page.
-func (a *app) link(c *ui.Context, text string, color, hover ui.Color, r route) {
-	link := ui.Link(c, text, "").TextColor(color)
-	if link.Hovered() {
-		link.TextColor(hover)
-	}
-	// Once built: a song's row is in a list, which a new page resets.
-	link.OnClick(func() { a.openPage(r) })
+func (a *app) link(text string, color, hover style.Color, r route) {
+	ui.Link(text, "").Style(
+		style.TextColor(color),
+		style.Hover(style.TextColor(hover)),
+	).OnClick(func() { a.openPage(r) })
 }
 
 // openPage opens a page in the main window, from wherever a link to it
@@ -65,7 +64,6 @@ func (a *app) openPage(r route) {
 	}
 	a.open(r)
 	a.showMain()
-	a.redraw()
 }
 
 // openArtist opens an artist's page in the main window.
@@ -103,22 +101,24 @@ func (a *app) artist(id string) *artistData {
 // loadArtist loads an artist's page, and what it lists.
 func (a *app) loadArtist(id string) {
 	d := a.artist(id)
-	if a.artistTab == artistAlbums && !d.albumsPage.loaded {
+	if a.artistTab.Peek() == artistAlbums && !d.albumsPage.loaded {
 		a.loadAlbums(id)
 	}
 	if d.profile != nil || d.loading {
 		return
 	}
 	d.loading, d.err = true, ""
+	bump(a.pageRev)
 	go func() {
 		ar, err := a.lib.Artist(id)
 		a.post(func() {
 			d.loading = false
 			if err != nil {
 				d.err = failed(err, locales.ArtistLoadFailed())
-				return
+			} else {
+				d.profile = ar
 			}
-			d.profile = ar
+			bump(a.pageRev)
 		})
 	}()
 }
@@ -130,6 +130,7 @@ func (a *app) loadAlbums(id string) {
 		return
 	}
 	d.albumsPage.loading, d.albumsPage.err = true, ""
+	bump(a.pageRev)
 	offset := len(d.albums)
 	go func() {
 		albums, more, err := a.lib.ArtistAlbums(id, albumsPage, offset)
@@ -137,10 +138,11 @@ func (a *app) loadAlbums(id string) {
 			d.albumsPage.loading = false
 			if err != nil {
 				d.albumsPage.err = failed(err, locales.AlbumLoadFailed())
-				return
+			} else {
+				d.albums = append(d.albums, albums...)
+				d.albumsPage.loaded, d.albumsPage.more = true, more && len(albums) > 0
 			}
-			d.albums = append(d.albums, albums...)
-			d.albumsPage.loaded, d.albumsPage.more = true, more && len(albums) > 0
+			bump(a.pageRev)
 		})
 	}()
 }
@@ -159,6 +161,7 @@ func (a *app) toggleFollow(id string) {
 	ar := d.profile
 	follow := !ar.Followed
 	ar.Followed, d.following = follow, true
+	bump(a.pageRev)
 	go func() {
 		err := a.lib.FollowArtist(id, follow)
 		a.post(func() {
@@ -166,133 +169,164 @@ func (a *app) toggleFollow(id string) {
 			switch {
 			case err != nil:
 				ar.Followed = !follow
-				a.toast = locales.ActionFailed()
+				a.toast.Set(locales.ActionFailed())
 			case follow:
-				a.toast = locales.Following()
+				a.toast.Set(locales.Following())
 			default:
-				a.toast = locales.Unfollowed()
+				a.toast.Set(locales.Unfollowed())
 			}
+			bump(a.pageRev)
 		})
 	}()
 }
 
 // artistPage shows who an artist is over their most popular songs, or
 // their albums.
-func (a *app) artistPage(c *ui.Context) {
-	id := a.route.id
-	d := a.artist(id)
-	if d.profile == nil {
-		if !d.loading {
-			a.centered(c, d.err, func() { a.loadArtist(id) })
+func (a *app) artistPage() {
+	id := a.route.Peek().id
+	a.loadArtist(id)
+	// The page is made again as what it shows comes, or the tab changes.
+	type artistView struct {
+		loaded bool
+		tab    int
+	}
+	view := ui.NewMemo(func() artistView {
+		a.pageRev.Get()
+		return artistView{a.artist(id).profile != nil, a.artistTab.Get()}
+	})
+	ui.DynamicOn(view.Get, func(v artistView) {
+		d := a.artist(id)
+		if !v.loaded {
+			ui.Dynamic(func() {
+				a.pageRev.Get()
+				if !d.loading && d.profile == nil {
+					a.centered(d.err, func() { a.loadArtist(id) })
+					return
+				}
+				s := a.pageShimmer()
+				a.trackSkeleton(s, true, func() { a.artistHeaderSkeleton(s) })
+			})
 			return
 		}
-		s := a.pageShimmer(c)
-		a.trackSkeleton(c, s, true, func(c *ui.Context) { a.artistHeaderSkeleton(c, s) })
-		return
-	}
-	header := func(c *ui.Context) { a.artistHeader(c, d) }
-	switch a.artistTab {
-	case artistAlbums:
-		a.scrollPage(c, func() {
-			header(c)
-			a.albumGrid(c, d.albums)
-			a.pageFoot(c, &d.albumsPage, func() { a.loadAlbums(id) })
-			if d.albumsPage.loaded && len(d.albums) == 0 {
-				a.empty(c, locales.NoAlbums())
-			}
-		})
-		return
-	}
-	a.trackRows(c, d.profile.Songs, true, header)
+		header := func() { a.artistHeader(d) }
+		if v.tab == artistAlbums {
+			a.scrollPage(func() {
+				header()
+				ui.Dynamic(func() {
+					a.pageRev.Get()
+					a.albumGrid(d.albums)
+				})
+				a.pageFoot(func() paged { a.pageRev.Get(); return d.albumsPage }, func() { a.loadAlbums(id) })
+				ui.Show(func() bool {
+					a.pageRev.Get()
+					return d.albumsPage.loaded && len(d.albums) == 0
+				}, func() { a.empty(locales.NoAlbums()) })
+			})
+			return
+		}
+		a.trackRows(d.profile.Songs, true, header)
+	})
 }
 
 // scrollPage scrolls a page of cards and rows, inset as one of tracks is:
 // a tab of a page that lists tracks puts its header in the same place.
-func (a *app) scrollPage(c *ui.Context, content func()) {
-	top, bottom := a.insets(c)
-	ui.Scroll(c.Key(a.route)).TrackScroll(&a.pageScroll).Grow(1).Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12).ScrollbarInsets(top, 0, bottom, 0).Children(func() {
-		a.startMark(c)
-		defer a.endMark(c)
-		content()
-	})
+func (a *app) scrollPage(content func()) {
+	top, bottom := a.insets()
+	ui.ScrollView().Key(a.route.Peek()).TrackScroll(a.pageScroll).Style(
+		style.Grow(1),
+		style.Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12),
+	).ScrollbarInsets(style.Pad(top, 0, bottom, 0)).Children(content)
 }
 
 // empty says a list has nothing in it.
-func (a *app) empty(c *ui.Context, msg string) {
-	ui.Text(c, msg).FontSize(13).TextColor(a.pal.muted).Padding(40, 0).AlignSelf(ui.Center)
+func (a *app) empty(msg string) {
+	ui.Text(msg).Style(style.FontSize(13), style.TextColor(a.pal.muted), style.Padding(40, 0), style.AlignSelf(style.Center))
 }
 
-func (a *app) artistHeader(c *ui.Context, d *artistData) {
+func (a *app) artistHeader(d *artistData) {
 	p := a.pal
 	ar := d.profile
 	// What the buttons play: the most popular songs.
 	songs := ar.Songs
-	ui.Row(c).Gap(28).AlignItems(ui.End).Padding(0, 0, 8, 0).Children(func() {
-		photo := headerArt(c)
-		ui.Box(c).Size(photo, photo).Radius(photo/2).Shadow(0, 18, 40, -10, p.cardShade).Children(func() {
-			a.coverFill(c, ar.Images, 600, photo/2)
+	ui.Row().Style(style.Gap(28), style.Align(style.End), style.Padding(0, 0, 8, 0)).Children(func() {
+		photo := a.headerArt()
+		ui.Box().Style(style.Width(photo), style.Height(photo), style.Radius(photo/2), style.Shadow(style.BoxShadow{X: 0, Y: 18, Blur: 40, Spread: -10, Color: p.cardShade})).Children(func() {
+			a.coverFill(ar.Images, 600, photo/2)
 		})
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(8).Children(func() {
-			ui.Text(c, locales.Artist()).FontSize(12).FontWeight(600).TextColor(p.muted)
-			ui.Text(c, ar.Name).FontSize(30).FontWeight(800).LetterSpacing(-0.6).MaxLines(2).LineHeight(1.2)
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(8)).Children(func() {
+			ui.Text(locales.Artist()).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(p.muted))
+			ui.Text(ar.Name).Style(style.FontSize(30), style.FontWeight(800), style.LetterSpacing(-0.6), style.MaxLines(2), style.LineHeight(1.2))
 			if len(ar.Genres) > 0 {
-				ui.Text(c, strings.Join(ar.Genres, " · ")).FontSize(13).TextColor(p.muted)
+				ui.Text(strings.Join(ar.Genres, " · ")).Style(style.FontSize(13), style.TextColor(p.muted))
 			}
-			ui.Row(c).Gap(10).Wrap().Margin(10, 0, 0, 0).Children(func() {
-				if pillButton(c.Key("play"), iconPlay, locales.Play(), p.accent, p.onAccent).Clicked() {
+			ui.Row().Style(style.Gap(10), style.Wrap(true), style.Margin(10, 0, 0, 0)).Children(func() {
+				pillButton(iconPlay, locales.Play(), p.accent, p.onAccent).Key("play").OnClick(func() {
 					if a.pl.Shuffle() {
 						a.pl.ToggleShuffle()
 					}
 					a.pl.PlayQueue("", songs, firstPlayable(songs))
-				}
-				if pillButton(c.Key("shuffle"), iconShuffle, locales.Shuffle(), p.hover.Over(p.bg), p.text).Clicked() {
+				})
+				pillButton(iconShuffle, locales.Shuffle(), p.subtle, p.text).Key("shuffle").OnClick(func() {
 					if !a.pl.Shuffle() {
 						a.pl.ToggleShuffle()
 					}
 					a.pl.PlayQueue("", songs, randomPlayable(songs))
-				}
-				if pillButton(c.Key("radio"), iconRadio, locales.Radio(), p.hover.Over(p.bg), p.text).Clicked() {
+				})
+				pillButton(iconRadio, locales.Radio(), p.subtle, p.text).Key("radio").OnClick(func() {
 					a.startRadio(ar.URI(), nil)
-				}
-				icon, label := iconPlus, locales.Follow()
-				if ar.Followed {
-					icon, label = iconCheck, locales.Following()
-				}
-				if pillButton(c.Key("follow"), icon, label, p.hover.Over(p.bg), p.text).Clicked() {
-					a.toggleFollow(ar.ID)
-				}
+				})
+				pillButtonDyn(
+					func() *ui.SVG {
+						a.pageRev.Get()
+						if ar.Followed {
+							return iconCheck
+						}
+						return iconPlus
+					},
+					func() string {
+						a.pageRev.Get()
+						if ar.Followed {
+							return locales.Following()
+						}
+						return locales.Follow()
+					},
+					p.subtle, p.text,
+				).Key("follow").OnClick(func() { a.toggleFollow(ar.ID) })
 			})
 		})
 	})
-	tabTitle := locales.PopularSongs()
-	if a.artistTab == artistAlbums {
-		tabTitle = locales.Albums()
-	}
-	ui.Row(c).AlignItems(ui.Center).Margin(34, 0, 14, 0).Children(func() {
-		ui.Text(c, tabTitle).FontSize(19).FontWeight(700).LetterSpacing(-0.3)
-		ui.Spacer(c)
-		if segmented(c.Key("tab"), &a.artistTab, locales.Popular(), locales.Albums()) {
+	ui.Row().Style(style.Align(style.Center), style.Margin(34, 0, 14, 0)).Children(func() {
+		ui.Text(func() string {
+			if a.artistTab.Get() == artistAlbums {
+				return locales.Albums()
+			}
+			return locales.PopularSongs()
+		}).Style(style.FontSize(19), style.FontWeight(700), style.LetterSpacing(-0.3))
+		ui.Spacer()
+		segmented(a.artistTab, func(v int) {
+			a.artistTab.Set(v)
 			a.loadArtist(ar.ID)
-		}
+		}, locales.Popular(), locales.Albums())
 	})
 }
 
-func (a *app) artistHeaderSkeleton(c *ui.Context, s shimmer) {
-	ui.Row(c).Gap(28).AlignItems(ui.End).Padding(0, 0, 8, 0).Children(func() {
-		s.bone(c, headerArt(c)/2).Size(headerArt(c), headerArt(c))
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(8).Children(func() {
-			s.text(c, 12, 1.3).Width(24)
-			s.text(c, 30, 1.2).WidthPercent(32)
-			s.text(c, 13, 1.3).Width(160)
-			ui.Column(c).Margin(2, 0, 0, 0).Children(func() {
-				s.text(c, 12.5, 1.45).WidthPercent(78)
-				s.text(c, 12.5, 1.45).WidthPercent(52)
+func (a *app) artistHeaderSkeleton(s shimmer) {
+	art := a.headerArt()
+	ui.Row().Style(style.Gap(28), style.Align(style.End), style.Padding(0, 0, 8, 0)).Children(func() {
+		s.bone(art/2).Style(style.Width(art), style.Height(art))
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(8)).Children(func() {
+			s.text(12, 1.3).Style(style.Width(24))
+			s.text(30, 1.2).Style(style.Width(style.Percent(32)))
+			s.text(13, 1.3).Style(style.Width(160))
+			ui.Column().Style(style.Margin(2, 0, 0, 0)).Children(func() {
+				s.text(12.5, 1.45).Style(style.Width(style.Percent(78)))
+				s.text(12.5, 1.45).Style(style.Width(style.Percent(52)))
 			})
-			ui.Row(c).Gap(10).Wrap().Margin(10, 0, 0, 0).Children(func() {
-				s.bone(c, 18).Size(92, 36)
-				s.bone(c, 18).Size(120, 36)
+			ui.Row().Style(style.Gap(10), style.Wrap(true), style.Margin(10, 0, 0, 0)).Children(func() {
+				s.bone(18).Style(style.Width(92), style.Height(36))
+				s.bone(18).Style(style.Width(120), style.Height(36))
 			})
 		})
 	})
-	a.section(c, locales.Songs())
+	a.section(locales.Songs())
 }

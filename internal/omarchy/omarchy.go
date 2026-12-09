@@ -25,7 +25,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 )
 
 // Detect reports whether the app runs on Omarchy: on Linux, with a theme
@@ -77,16 +77,16 @@ func ThemeDir() string {
 type Theme struct {
 	Dark bool
 	// Background and Text are those of Omarchy's popups.
-	Background, Text ui.Color
-	Muted, Faint     ui.Color
+	Background, Text style.Color
+	Muted, Faint     style.Color
 	// Hover and Press fill a control under the pointer and pressed, and
 	// Selected one chosen, as Omarchy's shell fills its own.
-	Hover, Press, Selected ui.Color
-	Line                   ui.Color // a hairline between parts
-	Accent, OnAccent       ui.Color
+	Hover, Press, Selected style.Color
+	Line                   style.Color // a hairline between parts
+	Accent, OnAccent       style.Color
 	// Border is the color of the frame of a popup, BorderWidth its width
 	// and Rounding the radius of its corners, as Hyprland frames windows.
-	Border      ui.Color
+	Border      style.Color
 	BorderWidth int
 	Rounding    int
 	Font        string
@@ -96,7 +96,7 @@ type Theme struct {
 // read makes the theme of colors.toml's and shell.toml's keys, with the
 // font, the corners and the border given.
 func read(colors, shell map[string]string, font string, rounding, border int) Theme {
-	get := func(m map[string]string, fallback ui.Color, keys ...string) ui.Color {
+	get := func(m map[string]string, fallback style.Color, keys ...string) style.Color {
 		for _, k := range keys {
 			v := m[k]
 			// A token of shell.toml may name another: "hyprland.active-border".
@@ -117,14 +117,14 @@ func read(colors, shell map[string]string, font string, rounding, border int) Th
 		}
 		return float32(fallback)
 	}
-	bg := get(shell, get(colors, ui.Hex("#1a1b26"), "background"), "popups.background")
+	bg := get(shell, get(colors, style.Hex("#1a1b26"), "background"), "popups.background")
 	bg.A = 255
-	fg := get(shell, get(colors, ui.Hex("#a9b1d6"), "foreground"), "popups.text")
+	fg := get(shell, get(colors, style.Hex("#a9b1d6"), "foreground"), "popups.text")
 	dark := !strings.EqualFold(colors["mode"], "light")
 	if m := strings.ToLower(colors["mode"]); m != "light" && m != "dark" {
 		dark = luminance(bg) < 0.5
 	}
-	over := func(c ui.Color, a float32) ui.Color { return bg.Mix(c, a) }
+	over := func(c style.Color, a float32) style.Color { return bg.Mix(c, a) }
 	t := Theme{
 		Dark:        dark,
 		Background:  bg,
@@ -135,7 +135,7 @@ func read(colors, shell map[string]string, font string, rounding, border int) Th
 		Press:       over(fg, num("controls.pressed-fill-alpha", 0.22)),
 		Selected:    over(fg, num("controls.selected-fill-alpha", 0.18)),
 		Line:        over(fg, 0.16),
-		Accent:      get(colors, ui.Hex("#7aa2f7"), "accent", "blue"),
+		Accent:      get(colors, style.Hex("#7aa2f7"), "accent", "blue"),
 		OnAccent:    bg,
 		BorderWidth: max(border, 0),
 		Rounding:    max(rounding, 0),
@@ -151,7 +151,7 @@ func read(colors, shell map[string]string, font string, rounding, border int) Th
 
 // luminance is c's relative luminance, to tell a light theme from a dark
 // one that doesn't say.
-func luminance(c ui.Color) float32 {
+func luminance(c style.Color) float32 {
 	return (0.2126*float32(c.R) + 0.7152*float32(c.G) + 0.0722*float32(c.B)) / 255
 }
 
@@ -194,27 +194,27 @@ func parse(b []byte) map[string]string {
 // parseColor reads #rgb, #rrggbb, #rrggbbaa, Hyprland's rgb(rrggbb) and
 // rgba(rrggbbaa), and CSS's rgb(r, g, b) and rgba(r, g, b, a). Of a
 // gradient, "rgba(…) rgba(…) 45deg", it reads the first color.
-func parseColor(s string) (ui.Color, bool) {
+func parseColor(s string) (style.Color, bool) {
 	s = strings.TrimSpace(strings.ToLower(s))
 	if f := strings.Fields(s); len(f) > 1 && !strings.Contains(s, ",") {
 		s = f[0]
 	}
-	hex := func(h string) (ui.Color, bool) {
+	hex := func(h string) (style.Color, bool) {
 		switch len(h) {
 		case 3:
 			h = string([]byte{h[0], h[0], h[1], h[1], h[2], h[2]})
 		case 6, 8:
 		default:
-			return ui.Color{}, false
+			return style.Color{}, false
 		}
 		n, err := strconv.ParseUint(h, 16, 32)
 		if err != nil {
-			return ui.Color{}, false
+			return style.Color{}, false
 		}
 		if len(h) == 6 {
 			n = n<<8 | 0xff
 		}
-		return ui.RGBA(uint8(n>>24), uint8(n>>16), uint8(n>>8), float32(n&0xff)/255), true
+		return style.RGBA(uint8(n>>24), uint8(n>>16), uint8(n>>8), float32(n&0xff)/255), true
 	}
 	switch {
 	case strings.HasPrefix(s, "#"):
@@ -222,7 +222,7 @@ func parseColor(s string) (ui.Color, bool) {
 	case strings.HasPrefix(s, "rgb"):
 		open, end := strings.Index(s, "("), strings.LastIndex(s, ")")
 		if open < 0 || end < open {
-			return ui.Color{}, false
+			return style.Color{}, false
 		}
 		in := strings.TrimSpace(s[open+1 : end])
 		if !strings.Contains(in, ",") {
@@ -230,20 +230,20 @@ func parseColor(s string) (ui.Color, bool) {
 		}
 		parts := strings.Split(in, ",")
 		if len(parts) < 3 {
-			return ui.Color{}, false
+			return style.Color{}, false
 		}
 		v := [4]float64{0, 0, 0, 1}
 		for i, p := range parts[:min(len(parts), 4)] {
 			f, err := strconv.ParseFloat(strings.TrimSpace(p), 64)
 			if err != nil {
-				return ui.Color{}, false
+				return style.Color{}, false
 			}
 			v[i] = f
 		}
 		c := func(f float64) uint8 { return uint8(max(0, min(255, f+0.5))) }
-		return ui.RGBA(c(v[0]), c(v[1]), c(v[2]), float32(v[3])), true
+		return style.RGBA(c(v[0]), c(v[1]), c(v[2]), float32(v[3])), true
 	}
-	return ui.Color{}, false
+	return style.Color{}, false
 }
 
 var (

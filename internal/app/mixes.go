@@ -161,15 +161,17 @@ func (a *app) askMix(m *mix) {
 
 // mixCards shows the mixes the app saw, as many as fit: a click anywhere
 // on one plays it from its start.
-func (a *app) mixCards(c *ui.Context) {
-	cols := a.columns(c, 168)
+func (a *app) mixCards() ui.Element {
 	list := a.mixes.list
-	ui.Grid(c).Columns(cols).GapX(20).GapY(28).Children(func() {
-		for _, m := range list[:min(len(list), cols)] {
-			play := func() { a.pl.PlayQueue(m.URI, nil, 0) }
-			if a.coverCard(c.Key(m.URI), m.name(), m.Images, "", play) {
-				play()
-			}
-		}
+	return ui.Box().Children(func() {
+		ui.Dynamic(func() {
+			cols := a.columns(168)
+			a.cardGrid(168, func() {
+				for _, m := range list[:min(len(list), cols)] {
+					play := func() { a.pl.PlayQueue(m.URI, nil, 0) }
+					a.coverCard(m.name(), m.Images, "", play, play).Key(m.URI)
+				}
+			})
+		})
 	})
 }

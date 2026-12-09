@@ -79,8 +79,8 @@ func TestSearchKinds(t *testing.T) {
 
 	tt.Key(0, ui.KeyBack)
 	tt.Key(0, ui.KeyBack)
-	if a.route.page != pageHome {
-		t.Errorf("back went to %+v", a.route)
+	if a.route.Peek().page != pageHome {
+		t.Errorf("back went to %+v", a.route.Peek())
 	}
 }
 
@@ -96,8 +96,8 @@ func TestSearchKindFromSongs(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.route.kind != music.SearchArtists {
-		t.Fatalf("on %+v", a.route)
+	if a.route.Peek().kind != music.SearchArtists {
+		t.Fatalf("on %+v", a.route.Peek())
 	}
 	if len(asked) > 0 {
 		t.Error("the artists found were searched for again")
@@ -153,8 +153,8 @@ func TestSearchHistoryChoice(t *testing.T) {
 			t.Fatal(err)
 		}
 		tt.Frame()
-		if got := wait(t, asked, "the search"); got.query != "迷星叫" || a.query != "迷星叫" {
-			t.Fatalf("keys %v: searched %+v, field %q", keys, got, a.query)
+		if got := wait(t, asked, "the search"); got.query != "迷星叫" || a.query.Peek() != "迷星叫" {
+			t.Fatalf("keys %v: searched %+v, field %q", keys, got, a.query.Peek())
 		}
 		if !slices.Equal(a.settings.SearchHistory, []string{"迷星叫", "春日影"}) {
 			t.Errorf("keys %v: history %q", keys, a.settings.SearchHistory)
@@ -203,10 +203,10 @@ func TestAlbumLinkInRow(t *testing.T) {
 	if !ok {
 		t.Fatal("no album")
 	}
-	tt.ClickAt(r.X+8, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + 8, Y: r.Y + r.H/2})
 	tt.Frame()
-	if a.route != (route{page: pageAlbum, id: "8"}) || a.pl.Current() != nil {
-		t.Fatalf("opened %+v, playing %+v", a.route, a.pl.Current())
+	if a.route.Peek() != (route{page: pageAlbum, id: "8"}) || a.pl.Current() != nil {
+		t.Fatalf("opened %+v, playing %+v", a.route.Peek(), a.pl.Current())
 	}
 }
 
@@ -267,7 +267,7 @@ func TestCatalogFrames(t *testing.T) {
 	for _, s := range catalogScenes {
 		for _, dark := range []bool{false, true} {
 			a := catalogApp()
-			a.artistTab = s.tab
+			a.artistTab.Set(s.tab)
 			a.open(s.r)
 			tt := ui.NewTester(a.view, 1200, 800)
 			tt.SetDark(dark)
@@ -289,13 +289,13 @@ func TestCatalogFrames(t *testing.T) {
 func TestCatalogFrameBudget(t *testing.T) {
 	for _, s := range catalogScenes {
 		a := catalogApp()
-		a.artistTab = s.tab
+		a.artistTab.Set(s.tab)
 		a.open(s.r)
 		tt := ui.NewTester(a.view, 1200, 800)
 		tt.Advance(time.Second)
 		tt.Frame()
 		tt.Advance(time.Second)
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Errorf("%s asks for frames while idle", s.name)
 		}
 	}

@@ -189,13 +189,13 @@ func TestOnboardingClientIDGoesOn(t *testing.T) {
 		t.Fatalf("opens at step %d", o.a.ob.step)
 	}
 	o.typeInto("填写 Client ID", "0123456789abcdef0123456789abcdef")
-	o.a.ob.redirect = "https://example.com/callback"
+	o.a.ob.redirect.Set("https://example.com/callback")
 	o.tt.Frame()
 	o.click("保存")
 	if _, ok := o.a.settings.Spotify, o.a.ob.appErr; ok == "" || o.a.settings.Spotify.ClientID != "" {
 		t.Fatalf("kept %+v with the redirect off 127.0.0.1", o.a.settings.Spotify)
 	}
-	o.a.ob.redirect = "http://127.0.0.1:50000/cb"
+	o.a.ob.redirect.Set("http://127.0.0.1:50000/cb")
 	o.tt.Frame()
 	o.click("保存")
 	got := o.a.settings.Spotify
@@ -213,12 +213,12 @@ func TestOnboardingNewClientIDForgetsLogin(t *testing.T) {
 	o := newOnboarding(t)
 	o.set(stepSoloist)
 	o.a.look()
-	o.a.ob.clientID = o.a.settings.Spotify.ClientID
+	o.a.ob.clientID.Set(o.a.settings.Spotify.ClientID)
 	o.a.saveApp()
 	if _, ok := o.kept(secret.SpotifyLogin); !ok {
 		t.Fatal("the same Client ID forgot the login")
 	}
-	o.a.ob.clientID = "fedcba9876543210fedcba9876543210"
+	o.a.ob.clientID.Set("fedcba9876543210fedcba9876543210")
 	o.a.saveApp()
 	if _, ok := o.kept(secret.SpotifyLogin); ok {
 		t.Error("another Client ID kept the login")
@@ -324,8 +324,8 @@ func TestOnboardingKey(t *testing.T) {
 				}
 			}
 			if c.kept {
-				if o.a.ob.step != stepPair || o.a.ob.key != "" {
-					t.Errorf("at step %d, the field holds %q", o.a.ob.step, o.a.ob.key)
+				if o.a.ob.step != stepPair || o.a.ob.key.Peek() != "" {
+					t.Errorf("at step %d, the field holds %q", o.a.ob.step, o.a.ob.key.Peek())
 				}
 			}
 		})
@@ -380,7 +380,7 @@ func TestOnboardingWrongKeyKeepsTheOld(t *testing.T) {
 	o.a.look()
 	o.a.ob.step = stepKey
 	o.keyErr = errors.New("no")
-	o.a.ob.key = "another"
+	o.a.ob.key.Set("another")
 	o.a.submitKey()
 	o.settle()
 	if key, _ := o.kept(secret.SoloistKey); key != "the-key" {
@@ -481,8 +481,8 @@ func TestOnboardingDismissed(t *testing.T) {
 	o := newOnboarding(t)
 	o.open()
 	o.click("稍后再说")
-	if o.a.ob.open || !o.a.settings.OnboardingDismissed {
-		t.Errorf("open %v, dismissed %v", o.a.ob.open, o.a.settings.OnboardingDismissed)
+	if o.a.ob.open.Peek() || !o.a.settings.OnboardingDismissed {
+		t.Errorf("open %v, dismissed %v", o.a.ob.open.Peek(), o.a.settings.OnboardingDismissed)
 	}
 }
 
@@ -507,8 +507,8 @@ func TestOnboardingFrames(t *testing.T) {
 			o.a.ob.dl = download{busy: true, done: 13_400_000, total: 31_000_000}
 		}},
 		{"4-key", func(o *onboarding) { o.set(stepKey) }},
-		{"4-key-checking", func(o *onboarding) { o.set(stepKey); o.a.ob.key, o.a.ob.keyState = "abcdefabcdef", keyChecking }},
-		{"4-key-invalid", func(o *onboarding) { o.set(stepKey); o.a.ob.key, o.a.ob.keyState = "abcdefabcdef", keyInvalid }},
+		{"4-key-checking", func(o *onboarding) { o.set(stepKey); o.a.ob.key.Set("abcdefabcdef"); o.a.ob.keyState = keyChecking }},
+		{"4-key-invalid", func(o *onboarding) { o.set(stepKey); o.a.ob.key.Set("abcdefabcdef"); o.a.ob.keyState = keyInvalid }},
 		{"5-pair", func(o *onboarding) { o.set(stepPair) }},
 		{"6-done", func(o *onboarding) { o.set(steps); o.a.ob.paired, o.a.ob.dirty = true, true }},
 	}
@@ -517,7 +517,7 @@ func TestOnboardingFrames(t *testing.T) {
 			o := newOnboarding(t)
 			s.set(o)
 			o.a.look()
-			o.a.ob.open = true
+			o.a.ob.open.Set(true)
 			if s.name == "6-done" {
 				o.a.ob.step = -1
 			} else {
@@ -526,7 +526,7 @@ func TestOnboardingFrames(t *testing.T) {
 			o.tt = ui.NewTester(o.a.view, 1200, 800)
 			if s.name == "1-app" && !dark {
 				// The shortest window the app allows.
-				o.tt.SetSize(680, 580)
+				o.tt.Resize(680, 580)
 			}
 			o.tt.SetDark(dark)
 			o.tt.Advance(450 * time.Millisecond)

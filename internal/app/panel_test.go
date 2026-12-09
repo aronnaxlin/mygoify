@@ -56,12 +56,12 @@ func TestMiniOpensAlbumInApp(t *testing.T) {
 	if !ok {
 		t.Fatal("no name")
 	}
-	tt.ClickAt(r.X+8, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + 8, Y: r.Y + r.H/2})
 	if !slices.Equal(*opened, []string{"spotify:album:8"}) || !*closed {
 		t.Errorf("opened %q, closed %v", *opened, *closed)
 	}
-	if a.route.page != pageHome {
-		t.Errorf("opened a page of its own: %+v", a.route)
+	if a.route.Peek().page != pageHome {
+		t.Errorf("opened a page of its own: %+v", a.route.Peek())
 	}
 }
 
@@ -73,7 +73,7 @@ func TestMiniOpensAlbumFromItsName(t *testing.T) {
 	if !ok {
 		t.Fatal("no album")
 	}
-	tt.ClickAt(r.X+4, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + 4, Y: r.Y + r.H/2})
 	if !slices.Equal(*opened, []string{"spotify:album:8"}) || !*closed {
 		t.Errorf("opened %q, closed %v", *opened, *closed)
 	}
@@ -89,6 +89,7 @@ func TestMiniPlaysNext(t *testing.T) {
 	b := &queueBackend{Fake: playback.NewFake()}
 	posted := make(chan func(), 8)
 	a.pl = playback.New(func(f func()) { posted <- f }, b)
+	a.pl.Changed = a.syncPlayer
 	a.pl.Cue([]music.Track{{ID: "1", Name: "春日影", Duration: 200000}, {ID: "2", Name: "迷星叫", Duration: 200000}, {ID: "3", Name: "碧天伴走", Duration: 200000}})
 	tt := ui.NewTester(a.miniView, miniWidth, miniHeight)
 	tt.Frame()
@@ -96,7 +97,7 @@ func TestMiniPlaysNext(t *testing.T) {
 	if !ok {
 		t.Fatal("no song up next")
 	}
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 	if err := tt.Click("下一首播放"); err != nil {
 		t.Fatal(err)

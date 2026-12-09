@@ -23,7 +23,7 @@ func TestSongMenuCopies(t *testing.T) {
 	tr := music.Track{ID: "1859245776", Name: "宝船", Artists: []music.Artist{{Name: "DOUDOU"}, {Name: "小明"}}, Duration: 200000}
 	a.pl.Cue([]music.Track{tr})
 	a.setLyrics(nil)
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -58,7 +58,7 @@ func TestSongMenuOnRightClick(t *testing.T) {
 		{ID: "1", Name: "一张相片", Artists: []music.Artist{{Name: "林宥嘉"}}, Duration: 200000},
 		{ID: "2", Name: "宝船", Artists: []music.Artist{{Name: "DOUDOU"}}, Duration: 200000},
 	}}
-	a.route = route{page: pagePlaylist, id: "42"}
+	a.route.Set(route{page: pagePlaylist, id: "42"})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 
@@ -102,10 +102,11 @@ func TestSongMenuQueues(t *testing.T) {
 		b := &queueBackend{Fake: playback.NewFake(), fail: fail}
 		posted := make(chan func(), 8)
 		a.pl = playback.New(func(f func()) { posted <- f }, b)
+		a.pl.Changed = a.syncPlayer
 		tr := music.Track{ID: "1859245776", Name: "宝船", Duration: 200000}
 		a.pl.Cue([]music.Track{{ID: "1", Name: "一张相片", Duration: 200000}})
 		a.playlists["42"] = &music.Playlist{ID: "42", Name: "飙升榜", Tracks: []music.Track{tr}}
-		a.route = route{page: pagePlaylist, id: "42"}
+		a.route.Set(route{page: pagePlaylist, id: "42"})
 		tt := ui.NewTester(a.view, 1200, 800)
 		tt.Frame()
 		if err := tt.RightClick("宝船"); err != nil {
@@ -127,8 +128,8 @@ func TestSongMenuQueues(t *testing.T) {
 		if fail != nil {
 			want = "加入队列失败，请稍后再试"
 		}
-		if a.toast != want {
-			t.Errorf("failing %v, toast %q, want %q", fail, a.toast, want)
+		if a.toast.Peek() != want {
+			t.Errorf("failing %v, toast %q, want %q", fail, a.toast.Peek(), want)
 		}
 		if a.pl.Err() != "" {
 			t.Errorf("failing %v, the song playing failed too: %q", fail, a.pl.Err())

@@ -3,7 +3,7 @@ package omarchy
 import (
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 )
 
 // The colors of a theme are read as Omarchy writes them: hex, Hyprland's
@@ -11,13 +11,13 @@ import (
 func TestParseColor(t *testing.T) {
 	for _, c := range []struct {
 		in   string
-		want ui.Color
+		want style.Color
 	}{
-		{"#a39fc7", ui.Hex("#a39fc7")},
-		{"#abc", ui.Hex("#aabbcc")},
-		{"rgba(a39fc7ff)", ui.Hex("#a39fc7")},
-		{"rgba(33ccffee) rgba(00ff99ee) 45deg", ui.RGBA(0x33, 0xcc, 0xff, float32(0xee)/255)},
-		{"rgb(13, 12, 21)", ui.Hex("#0d0c15")},
+		{"#a39fc7", style.Hex("#a39fc7")},
+		{"#abc", style.Hex("#aabbcc")},
+		{"rgba(a39fc7ff)", style.Hex("#a39fc7")},
+		{"rgba(33ccffee) rgba(00ff99ee) 45deg", style.RGBA(0x33, 0xcc, 0xff, float32(0xee)/255)},
+		{"rgb(13, 12, 21)", style.Hex("#0d0c15")},
 	} {
 		got, ok := parseColor(c.in)
 		if !ok || got != c.want {
@@ -48,19 +48,19 @@ border = "hyprland.active-border"
 hover-cursor-fill-alpha = 0.5
 `))
 	th := read(colors, shell, "MesloLGL Nerd Font", 0, 2)
-	if th.Background != ui.Hex("#010203") || th.Text != ui.Hex("#d8c3d6") || !th.Dark {
+	if th.Background != style.Hex("#010203") || th.Text != style.Hex("#d8c3d6") || !th.Dark {
 		t.Errorf("background %v, text %v, dark %v", th.Background, th.Text, th.Dark)
 	}
-	if th.Border != ui.Hex("#112233") || th.BorderWidth != 2 || th.Rounding != 0 {
+	if th.Border != style.Hex("#112233") || th.BorderWidth != 2 || th.Rounding != 0 {
 		t.Errorf("border %v %d, rounding %d", th.Border, th.BorderWidth, th.Rounding)
 	}
-	if want := ui.Hex("#010203").Mix(ui.Hex("#d8c3d6"), 0.5); th.Hover != want {
+	if want := style.Hex("#010203").Mix(style.Hex("#d8c3d6"), 0.5); th.Hover != want {
 		t.Errorf("hover %v, want %v", th.Hover, want)
 	}
 	// Without shell.toml, an older theme's: colors.toml's background, and
 	// the accent for the border.
 	old := read(colors, nil, "", 0, 2)
-	if old.Background != ui.Hex("#0d0c15") || old.Border != ui.Hex("#a39fc7") {
+	if old.Background != style.Hex("#0d0c15") || old.Border != style.Hex("#a39fc7") {
 		t.Errorf("without shell.toml: background %v, border %v", old.Background, old.Border)
 	}
 }

@@ -146,7 +146,7 @@ func TestIdleAsksNothing(t *testing.T) {
 
 	// The window's view is built either way, as it is when it is shown or
 	// hidden; the notch's always.
-	views := []*ui.Tester{ui.NewTester(n.view, int(n.winW), int(n.winH)), ui.NewTester(a.view, 1200, 800)}
+	views := []*ui.Tester{ui.NewTester(n.view, float32(n.winW), float32(n.winH)), ui.NewTester(a.view, 1200, 800)}
 	play := func(steps int) {
 		for step := range steps {
 			for _, tt := range views {

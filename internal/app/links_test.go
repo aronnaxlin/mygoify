@@ -46,13 +46,13 @@ func TestSearchFieldOpensLinks(t *testing.T) {
 		t.Fatalf("mixes %+v", a.mixes.list)
 	}
 
-	a.query = ""
+	a.query.Set("")
 	tt.Frame()
 	tt.Type("https://open.spotify.com/album/3dJVHANUesvpD3fz1Ilm7I")
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if a.route != (route{page: pageAlbum, id: "3dJVHANUesvpD3fz1Ilm7I"}) {
-		t.Fatalf("the album's link opened %+v", a.route)
+	if a.route.Peek() != (route{page: pageAlbum, id: "3dJVHANUesvpD3fz1Ilm7I"}) {
+		t.Fatalf("the album's link opened %+v", a.route.Peek())
 	}
 	select {
 	case r := <-asked:

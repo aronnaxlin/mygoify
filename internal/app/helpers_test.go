@@ -1,7 +1,12 @@
 package app
 
 import (
+	"image"
 	"os"
+	"time"
+
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 
 	"mygoify/internal/library"
 	"mygoify/internal/music"
@@ -17,15 +22,14 @@ func init() {
 }
 
 func newTestApp() *app {
-	a := &app{
-		playlists: map[string]*music.Playlist{}, loadingPl: map[string]bool{}, plErr: map[string]string{},
-		artists: map[string]*artistData{}, albums: map[string]*albumData{}, searches: map[route]*searchData{},
-		lyricAt: -1, queueAt: -1,
-		lib: &stubLib{Fake: library.NewFake()},
-	}
+	a := newApp()
+	a.lib = &stubLib{Fake: library.NewFake()}
 	a.art = newArtCache(func(func()) {})
 	a.pl = playback.New(func(func()) {}, playback.NewFake())
+	a.pl.Changed = a.syncPlayer
 	a.pl.SetVolume(0.5)
+	a.volume.Set(0.5)
+	a.syncPlayer()
 	return a
 }
 
@@ -163,4 +167,39 @@ func searchFake(q string, n int) ([]music.Track, error) {
 		return nil, err
 	}
 	return all.Tracks[len(q)%len(all.Tracks):][:1], nil
+}
+
+// settled shows a view once what it set going has come to rest.
+func settled(tt *ui.Tester) {
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+}
+
+// coverImage is a cover of its own, top to bottom from one color to another.
+func coverImage(from, to style.Color) *image.RGBA {
+	const size = 96
+	img := image.NewRGBA(image.Rect(0, 0, size, size))
+	for y := range size {
+		c := from.Mix(to, float32(y)/size)
+		for x := range size {
+			i := img.PixOffset(x, y)
+			img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = c.R, c.G, c.B, 255
+		}
+	}
+	return img
+}
+
+// images are the pictures of a cover at url, of no size given, which every
+// size asked of them is.
+func images(url string) music.Images { return music.Images{{URL: url}} }
+
+// giveCover makes img the cover at url, as if it had loaded, its backdrop
+// with it.
+func giveCover(a *app, url string, img *image.RGBA) {
+	art := &artwork{bmp: ui.NewBitmap(img), tint: dominantColor(img), used: a.art.now()}
+	a.art.put(url, art)
+	bd := *art
+	bd.backdrop = ui.NewBitmap(blurImage(img))
+	a.art.put(url+"#backdrop", &bd)
 }
